@@ -8,7 +8,39 @@ theme and interaction patterns of the official Discord desktop client.
 > put your account at risk. It ships with no credentials and talks only to
 > official Discord domains. The visual shell can be explored fully offline
 > with built-in demo data (`Just exploring? Open the UI with demo data` on the
-> login screen) — no account required.
+> login screen) - no account required.
+
+## Install (Windows 10/11, 64-bit)
+
+1. Download the latest **`Aether-Setup-<version>.exe`** from
+   [Releases](https://github.com/ssnnssnnssnnssnnssnn-lab/Aether/releases).
+2. Run the installer. It installs for the current user by default (no admin
+   rights required), creates Start Menu and optional Desktop shortcuts, and
+   registers an uninstaller in **Settings -> Apps**.
+3. Launch **Aether** from the Start Menu or the installer's final page.
+   The Microsoft Edge WebView2 Runtime is required only for the embedded
+   browser sign-in window (it is preinstalled on Windows 11 and most Windows 10
+   systems).
+
+The installed files are `aether.exe`, `WebView2Loader.dll`, `aether.ico` and
+`README.md` under `%LOCALAPPDATA%\Programs\Aether` (or `Program Files\Aether`
+when installed for all users).
+
+### Build the installer from source
+
+Requirements: Rust (stable, MSVC toolchain) and
+[Inno Setup 6](https://jrsoftware.org/isinfo.php).
+
+```powershell
+winget install --id JRSoftware.InnoSetup -e
+powershell -ExecutionPolicy Bypass -File scripts\build-installer.ps1
+```
+
+The script runs `cargo build --release --locked`, compiles
+`installer\aether.iss` and writes `dist\Aether-Setup-<version>.exe` plus
+`dist\SHA256SUMS-<version>.txt`. Pushing a `v*` tag runs
+`.github/workflows/release.yml`, which builds the same installer on a Windows
+runner and attaches it to a GitHub Release.
 
 ## Feature map
 

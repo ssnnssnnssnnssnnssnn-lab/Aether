@@ -750,7 +750,6 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                             app,
                                             ui,
                                             &mut state,
-                                            pg,
                                             page,
                                             NavKind::Page(pg),
                                         ) {
@@ -802,15 +801,10 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                         ui.add_space(4.0);
                                     }
                                     for (ii, entry) in items.iter().enumerate() {
-                                        let item_page = match *entry {
-                                            NavKind::Page(p) => p,
-                                            NavKind::LogOut => page,
-                                        };
                                         nav_row_ui(
                                             app,
                                             ui,
                                             &mut state,
-                                            item_page,
                                             page,
                                             *entry,
                                         );
@@ -1152,7 +1146,6 @@ fn nav_row_ui(
     app: &mut AetherApp,
     ui: &mut Ui,
     state: &mut SettingsState,
-    item: Page,
     current: Page,
     kind: NavKind,
 ) -> bool {
@@ -1169,7 +1162,7 @@ fn nav_row_ui(
             Id::new(("settings-nav", pg.label())),
             pg.label(),
             pg.icon(),
-            pg == item && pg == current && state.subpage.is_none(),
+            pg == current && state.subpage.is_none(),
             false,
         ),
         NavKind::LogOut => (
@@ -1196,13 +1189,14 @@ fn nav_row_ui(
     );
     if resp.clicked() {
         match kind {
-            NavKind::Page(_) => navigate(app, state, item),
+            NavKind::Page(pg) => navigate(app, state, pg),
             NavKind::LogOut => state.logout_confirm = true,
         }
         return true;
     }
     false
 }
+
 
 #[allow(clippy::too_many_arguments)]
 fn paint_nav_item(
@@ -2027,18 +2021,6 @@ fn group_heading(ui: &mut Ui, width: f32, text: &str) {
 
 /// Small label above a group of controls inside a category (e.g. input
 /// device names, preset pills). heading-xs/medium 14px, text-subtle.
-fn field_label(ui: &mut Ui, width: f32, text: &str) {
-    let p = ui.painter().clone();
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
-    p.text(
-        Pos2::new(rect.left(), rect.center().y),
-        Align2::LEFT_CENTER,
-        text,
-        FontId::proportional(14.0),
-        TEXT_SUBTLE,
-    );
-}
-
 /// Wrapped paragraph (body-sm/normal 14px) used for explanatory copy.
 fn paragraph(ui: &mut Ui, width: f32, text: &str, color: Color32) {
     let p = ui.painter().clone();
@@ -3491,10 +3473,6 @@ fn toggle_mock(
     }
 }
 
-fn spacer(ui: &mut Ui, h: f32) {
-    ui.add_space(h);
-}
-
 /// Keybind row: action label on the left, keycaps right-aligned.
 fn keybind_row(ui: &mut Ui, width: f32, action: &str, keys: &[&str]) {
     let p = ui.painter().clone();
@@ -3536,56 +3514,6 @@ fn keybind_row(ui: &mut Ui, width: f32, action: &str, keys: &[&str]) {
         action,
         FontId::proportional(16.0),
         TEXT_STRONG,
-    );
-}
-
-/// Multiline bio field styled like the official text input (black 8% fill,
-/// 1px 20% border, blurple outline while focused, 14px text) plus the
-/// right-aligned `n/190` character counter.
-fn draw_bio_editor(ui: &mut Ui, width: f32, text: &mut String) {
-    let p = ui.painter().clone();
-    let id = Id::new("settings-bio-editor");
-    let focused = ui.memory(|m| m.has_focus(id));
-    let box_h = 124.0_f32;
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, box_h), Sense::hover());
-    theme::round_rect(&p, rect, 8.0, INPUT_BG);
-    if focused {
-        p.rect_stroke(
-            rect,
-            8.0,
-            egui::Stroke::new(2.0_f32, BLURPLE),
-            eframe::epaint::StrokeKind::Inside,
-        );
-    } else {
-        p.rect_stroke(
-            rect,
-            8.0,
-            egui::Stroke::new(1.0_f32, INPUT_BORDER),
-            eframe::epaint::StrokeKind::Inside,
-        );
-    }
-    let inner = rect.shrink2(Vec2::new(12.0, 10.0));
-    ui.put(
-        inner,
-        egui::TextEdit::multiline(text)
-            .id(id)
-            .frame(false)
-            .margin(Vec2::ZERO)
-            .font(FontId::proportional(14.0))
-            .text_color(TEXT_DEFAULT)
-            .hint_text(egui::RichText::new("Tell others a little about yourself.").color(TEXT_MUTED))
-            .desired_rows(4)
-            .desired_width(inner.width()),
-    );
-    let count = text.chars().count();
-    let p = ui.painter().clone();
-    let (crect, _) = ui.allocate_exact_size(Vec2::new(width, 20.0), Sense::hover());
-    p.text(
-        Pos2::new(crect.right(), crect.center().y),
-        Align2::RIGHT_CENTER,
-        format!("{count}/190"),
-        FontId::proportional(12.0),
-        TEXT_MUTED,
     );
 }
 
