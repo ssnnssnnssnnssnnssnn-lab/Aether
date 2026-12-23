@@ -261,23 +261,73 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
     }
     y += 48.0;
 
+    let resetting = app.store.login.resetting;
     let forgot = Rect::from_min_size(Pos2::new(x, y), Vec2::new(220.0, 20.0));
     let fresp = ui.allocate_rect(forgot, Sense::click());
-    let fresp = fresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fresp = if resetting {
+        fresp
+    } else {
+        fresp.on_hover_cursor(egui::CursorIcon::PointingHand)
+    };
     ui.painter().text(
         Pos2::new(x, y),
         Align2::LEFT_TOP,
         "Forgot your password?",
         egui::FontId::proportional(12.5),
-        theme::TEXT_LINK,
+        if fresp.hovered() && !resetting {
+            theme::TEXT_BRIGHT
+        } else if resetting {
+            theme::TEXT_FAINT
+        } else {
+            theme::TEXT_LINK
+        },
     );
-    if fresp.clicked() {
-        app.store.push_toast(
-            aether_net::ToastKind::Info,
-            "Password reset happens in the browser flow",
-        );
+    if fresp.clicked() && !resetting {
+        let login = app.store.login.login.trim().to_string();
+        if login.is_empty() {
+            // No email/phone typed yet: open Discord's official reset page.
+            app.store.login.reset_ok = true;
+            app.store.login.reset_message = Some(
+                "Enter your email or phone number above, or use the Discord reset page that just opened."
+                    .into(),
+            );
+            ui.ctx().open_url(egui::OpenUrl::new_tab("https://discord.com/reset"));
+        } else {
+            // Real Discord flow: POST /auth/forgot { login } sends the reset
+            // email to the account's registered address.
+            app.store.login.resetting = true;
+            app.store.login.reset_message = None;
+            app.command(aether_net::Command::ForgotPassword { login });
+        }
     }
-    y += 32.0;
+    y += 24.0;
+    if resetting {
+        ui.painter().text(
+            Pos2::new(x, y),
+            Align2::LEFT_TOP,
+            "Sending password reset email...",
+            egui::FontId::proportional(12.0),
+            theme::TEXT_MUTED,
+        );
+        y += 18.0;
+    } else if let Some(msg) = app.store.login.reset_message.clone() {
+        let color = if app.store.login.reset_ok {
+            theme::c(0x7ecb94)
+        } else {
+            theme::RED
+        };
+        let max_w = CARD_W - 64.0;
+        let galley = ui.painter().layout(
+            msg,
+            egui::FontId::proportional(12.0),
+            color,
+            max_w,
+        );
+        let gh = galley.size().y;
+        ui.painter().galley(Pos2::new(x, y), galley, color);
+        y += gh + 6.0;
+    }
+    y += 8.0;
 
     let btn = Rect::from_min_size(Pos2::new(x, y), Vec2::new(CARD_W - 64.0, 44.0));
     let busy = app.store.login.busy.is_some();

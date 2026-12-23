@@ -115,6 +115,31 @@ impl ImageCache {
         self.get_animation_sized(url, 160).await
     }
 
+    /// Fetch and rasterize a Lottie sticker (Discord serves Lottie as
+    /// `/stickers/{id}.json`). Frames are rendered to RGBA at up to `max_px`
+    /// and capped at 30 fps so stickers animate smoothly without heavy work.
+    pub async fn get_lottie_animation(&self, url: &str, max_px: u32) -> Result<Arc<Animation>, String> {
+        let key = format!("lottie:{max_px}:{url}");
+        if let Some(hit) = self.anim_cache.get(&key).await {
+            return Ok(hit);
+        }
+        let bytes = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("lottie fetch {url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("lottie read {url}: {e}"))?;
+        let anim = tokio::task::spawn_blocking(move || decode_lottie_animation(&bytes, max_px))
+            .await
+            .map_err(|e| format!("lottie task panicked: {e}"))??;
+        let anim = Arc::new(anim);
+        self.anim_cache.insert(key, anim.clone()).await;
+        Ok(anim)
+    }
+
     /// Like [`Self::get_animation`] with an explicit longest-side downscale
     /// cap. Used for chat GIFs (larger) versus stickers (160px).
     pub async fn get_animation_sized(&self, url: &str, max_px: u32) -> Result<Arc<Animation>, String> {
@@ -138,6 +163,62 @@ impl ImageCache {
         self.anim_cache.insert(key, anim.clone()).await;
         Ok(anim)
     }
+}
+
+/// Rasterize a Discord Lottie sticker (JSON) into an [`Animation`] using the
+/// pure-Rust `rasterlottie` renderer. Playback is capped at 30 fps.
+pub fn decode_lottie_animation(bytes: &[u8], max_px: u32) -> Result<Animation, String> {
+    use rasterlottie::{Animation as LottieAnimation, RenderConfig, Renderer};
+    let text = std::str::from_utf8(bytes).map_err(|e| format!("lottie utf8: {e}"))?;
+    let anim = LottieAnimation::from_json_str(text).map_err(|e| format!("lottie parse: {e}"))?;
+    if anim.width == 0 || anim.height == 0 {
+        return Err("lottie canvas is empty".into());
+    }
+    let prepared = Renderer::default()
+        .prepare(&anim)
+        .map_err(|e| format!("lottie prepare: {e}"))?;
+    let src_fps = anim.frame_rate.max(1.0);
+    let duration = ((anim.out_point - anim.in_point).max(0.0) / src_fps).max(1.0 / src_fps);
+    let fps = src_fps.min(30.0).max(1.0);
+    let frame_count = ((duration * fps).round() as usize).clamp(1, 90);
+    let delay = ((1000.0 / fps).round() as u32).max(1);
+    let longest = anim.width.max(anim.height) as f32;
+    let scale = if longest > max_px as f32 {
+        max_px as f32 / longest
+    } else {
+        1.0
+    };
+    let mut cfg = RenderConfig::default();
+    cfg.background.r = 0;
+    cfg.background.g = 0;
+    cfg.background.b = 0;
+    cfg.background.a = 0;
+    cfg.scale = scale;
+    let mut frames = Vec::with_capacity(frame_count);
+    let mut delays = Vec::with_capacity(frame_count);
+    for i in 0..frame_count {
+        let t = if frame_count > 1 {
+            anim.in_point + (anim.out_point - anim.in_point) * (i as f32 / frame_count as f32)
+        } else {
+            anim.in_point
+        };
+        let frame = prepared
+            .render_frame(t, cfg)
+            .map_err(|e| format!("lottie render: {e}"))?;
+        let img = egui::ColorImage::from_rgba_unmultiplied(
+            [frame.width as usize, frame.height as usize],
+            &frame.pixels,
+        );
+        frames.push(img);
+        delays.push(delay);
+    }
+    if frames.is_empty() {
+        return Err("lottie produced no frames".into());
+    }
+    if frames.len() == 1 {
+        delays[0] = 0;
+    }
+    Ok(Animation { frames, delays_ms: delays })
 }
 
 /// Decode an animated GIF / WebP / APNG (or a still image of those formats)

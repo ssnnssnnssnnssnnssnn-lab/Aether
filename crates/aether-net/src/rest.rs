@@ -310,7 +310,13 @@ impl RestClient {
             login: &'a str,
             password: &'a str,
             undelete: bool,
+            // Optional fields must be omitted (like JSON.stringify drops
+            // undefined values in the official client). Sending explicit
+            // `null` here makes Discord reject the request with 50035
+            // "Invalid Form Body".
+            #[serde(skip_serializing_if = "Option::is_none")]
             login_source: Option<String>,
+            #[serde(skip_serializing_if = "Option::is_none")]
             gift_code_sku_id: Option<String>,
         }
         let resp = self
@@ -332,45 +338,69 @@ impl RestClient {
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
 
-        if status.is_success() {
-            let parsed: LoginResp =
-                serde_json::from_value(body.clone()).map_err(|e| format!("bad login payload: {e}"))?;
-            if let Some(t) = parsed.token {
-                return Ok(LoginOutcome::Token(t));
-            }
-            return Ok(LoginOutcome::Failed(
-                "Login succeeded but no token was returned".into(),
-            ));
-        }
-
-        // mfa_required comes back as a 400 with `mfa: true` + a ticket
         let parsed: LoginResp = serde_json::from_value(body.clone()).unwrap_or(LoginResp {
             token: None,
             mfa: false,
             ticket: None,
             message: None,
         });
+
+        // MFA challenge: `{mfa: true, ticket}` (HTTP 200 or 400 depending on
+        // the account's factors). Handle it before treating missing token as
+        // an error.
         if parsed.mfa {
             if let Some(ticket) = parsed.ticket {
                 return Ok(LoginOutcome::MfaRequired { ticket });
             }
         }
-        if let Some(msg) = parsed.message {
-            return Ok(LoginOutcome::Failed(msg));
+        if let Some(t) = parsed.token {
+            return Ok(LoginOutcome::Token(t));
         }
-        Ok(LoginOutcome::Failed(
-            format!("Login failed (HTTP {status})"),
-        ))
+        if status.is_success() {
+            return Ok(LoginOutcome::Failed(
+                "Login succeeded but no token was returned".into(),
+            ));
+        }
+
+        // Captcha challenge (400 with `captcha_key`). Aether cannot solve
+        // hCaptcha inline; point the user at the embedded/browser login page.
+        if body.get("captcha_key").is_some() {
+            return Ok(LoginOutcome::Failed(
+                "Discord asked for a captcha. Use \"Sign in with Discord's page (passkey, CAPTCHA)\" below."
+                    .into(),
+            ));
+        }
+
+        // Surface field-level validation errors instead of a bare
+        // "Invalid Form Body" when Discord includes them.
+        let msg = body["message"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("Login failed (HTTP {status})"));
+        let details = discord_error_details(&body);
+        if details.is_empty() {
+            Ok(LoginOutcome::Failed(msg))
+        } else {
+            Ok(LoginOutcome::Failed(format!("{msg} ({})", details.join("; "))))
+        }
     }
 
     /// `POST /auth/mfa/totp`.
+    /// `POST /auth/forgot` with `{login}` — asks Discord to email a password
+    /// reset link to the account matching the login (email or phone).
+    pub async fn forgot_password(&self, login: &str) -> Result<(), String> {
+        self.post_json("/auth/forgot", &json!({ "login": login }))
+            .await
+            .map(|_| ())
+    }
+
     pub async fn totp(&self, code: &str, ticket: &str) -> Result<String, String> {
         let resp = self
             .http
             .post(format!("{API_BASE}/auth/mfa/totp"))
             .header("Origin", endpoints::ORIGIN)
             .header("Referer", endpoints::WEB_LOGIN_URL)
-            .json(&json!({ "code": code, "ticket": ticket, "login_source": null }))
+            .json(&json!({ "code": code, "ticket": ticket }))
             .send()
             .await
             .map_err(|e| e.to_string())?;

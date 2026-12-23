@@ -816,8 +816,11 @@ fn gif_media_for(store: &crate::store::Store, m: &Message) -> (Vec<GifMedia>, bo
     let mut media: Vec<GifMedia> = Vec::new();
     let mut hide_text = false;
     let trimmed = m.content.trim();
-    let standalone = !trimmed.is_empty() && !trimmed.contains(char::is_whitespace) && is_http_url(trimmed);
+    let standalone = !trimmed.is_empty()
+        && !trimmed.contains(char::is_whitespace)
+        && is_http_url(trimmed);
 
+    // 1. Our own just-sent GIF preview, or a direct .gif/.webp link.
     if standalone {
         if let Some(p) = store.gif_previews.get(trimmed) {
             media.push(GifMedia {
@@ -836,39 +839,85 @@ fn gif_media_for(store: &crate::store::Store, m: &Message) -> (Vec<GifMedia>, bo
         }
     }
 
-    let content_preview = if standalone {
-        store.gif_previews.get(trimmed)
-    } else {
-        None
-    };
-
+    // 2. Unfurled embeds. Discord turns Klipy/Tenor/Giphy page links into a
+    //    `gifv` embed whose animated preview lives in `thumbnail` (animated
+    //    WebP) while `video` only carries an MP4 we cannot decode inline.
+    //    Regular image embeds carry `image` (often a GIF/WebP).
     for e in &m.embeds {
-        let Some(img) = e.image.as_ref() else { continue };
-        let Some(url) = img.url.as_deref().or(img.proxy_url.as_deref()) else {
-            continue;
-        };
-        if is_gif_file_url(url) {
-            media.push(GifMedia {
-                src: url.to_string(),
-                width: img.width.unwrap_or(0),
-                height: img.height.unwrap_or(0),
-            });
-        } else if let Some(p) = content_preview {
-            if !media.iter().any(|g| g.src == p.src) {
-                media.push(GifMedia {
-                    src: p.src.clone(),
-                    width: p.width,
-                    height: p.height,
-                });
+        let kind = e.kind.as_deref().unwrap_or("").to_ascii_lowercase();
+        let is_gif_embed = matches!(kind.as_str(), "gifv" | "gif");
+        let before = media.len();
+
+        if let Some(img) = e.image.as_ref() {
+            if let Some(url) = img.url.as_deref().or(img.proxy_url.as_deref()) {
+                if is_gif_file_url(url)
+                    || is_gif_embed
+                    || (kind == "image" && is_http_url(url))
+                {
+                    media.push(GifMedia {
+                        src: url.to_string(),
+                        width: img.width.unwrap_or(0),
+                        height: img.height.unwrap_or(0),
+                    });
+                }
+            }
+        }
+        if is_gif_embed && media.len() == before {
+            if let Some(thumb) = e.thumbnail.as_ref() {
+                if let Some(url) = thumb.url.as_deref().or(thumb.proxy_url.as_deref()) {
+                    if is_http_url(url) {
+                        media.push(GifMedia {
+                            src: url.to_string(),
+                            width: thumb.width.unwrap_or(0),
+                            height: thumb.height.unwrap_or(0),
+                        });
+                    }
+                }
+            }
+        }
+
+        if media.len() > before && standalone {
+            let same_url = e
+                .url
+                .as_deref()
+                .map(|u| u.trim().trim_end_matches('/') == trimmed.trim_end_matches('/'))
+                .unwrap_or(false);
+            if same_url || is_gif_embed || kind == "image" {
+                // The embed replaces the raw link, like Discord's unfurl.
                 hide_text = true;
             }
         }
     }
+
     // Deduplicate identical sources (e.g. content preview + embed image).
     let mut seen = std::collections::HashSet::new();
     media.retain(|g| seen.insert(g.src.clone()));
     let hide = hide_text && !media.is_empty();
     (media, hide)
+}
+
+/// Inline preview for image / GIF / animated WebP attachments uploaded to a
+/// message. Non-image files (zips, JSON, video, ...) are skipped here.
+fn attachment_media(a: &aether_models::Attachment) -> Option<GifMedia> {
+    let ct = a.content_type.as_deref().unwrap_or("").to_ascii_lowercase();
+    let name = a.filename.to_ascii_lowercase();
+    let is_image = ct.starts_with("image/")
+        || [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+            .iter()
+            .any(|ext| name.ends_with(ext));
+    if !is_image {
+        return None;
+    }
+    let src = if is_http_url(&a.url) {
+        a.url.clone()
+    } else {
+        a.proxy_url.clone().filter(|p| is_http_url(p))?
+    };
+    Some(GifMedia {
+        src,
+        width: a.width.unwrap_or(0),
+        height: a.height.unwrap_or(0),
+    })
 }
 
 /// Paint one inline GIF at its natural aspect ratio, scaled down to fit the
@@ -914,7 +963,7 @@ fn render_gif_inline(app: &mut AetherApp, ui: &mut egui::Ui, g: &GifMedia, max_w
             ui.painter(),
             rect.center(),
             Align2::CENTER_CENTER,
-            "loading GIF…",
+            "loading media…",
             12.0,
             theme::TEXT_MUTED,
         );
@@ -992,6 +1041,14 @@ fn message_row(
                 ui.add_space(2.0);
                 render_gif_inline(app, ui, g, content_w);
                 ui.add_space(2.0);
+            }
+            // Image / GIF / animated WebP attachments render inline too.
+            for att in &m.attachments {
+                if let Some(media) = attachment_media(att) {
+                    ui.add_space(2.0);
+                    render_gif_inline(app, ui, &media, content_w);
+                    ui.add_space(2.0);
+                }
             }
             // Stickers (`message.sticker_items`): default stickers resolve to
             // the bundled official PNGs; custom guild stickers use the media
@@ -2555,4 +2612,86 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
         theme::TEXT_NORMAL,
     );
     resp.clicked()
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aether_models::{Attachment, Embed, EmbedImage};
+
+    #[test]
+    fn gifv_embed_thumbnail_renders_and_hides_bare_link() {
+        let store = crate::store::Store::default();
+        let mut m = Message {
+            content: "https://klipy.com/gifs/rodrick-camera".into(),
+            ..Default::default()
+        };
+        m.embeds.push(Embed {
+            kind: Some("gifv".into()),
+            url: Some("https://klipy.com/gifs/rodrick-camera".into()),
+            thumbnail: Some(EmbedImage {
+                url: Some("https://static.klipy.com/ii/35/fDAKLQ3v.webp".into()),
+                width: Some(498),
+                height: Some(282),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let (media, hide) = gif_media_for(&store, &m);
+        assert_eq!(media.len(), 1);
+        assert_eq!(media[0].src, "https://static.klipy.com/ii/35/fDAKLQ3v.webp");
+        assert_eq!((media[0].width, media[0].height), (498, 282));
+        assert!(hide, "the bare Klipy URL should be hidden behind the GIF");
+    }
+
+    #[test]
+    fn gifv_embed_falls_back_to_thumbnail_proxy() {
+        let store = crate::store::Store::default();
+        let mut m = Message {
+            content: "https://klipy.com/gifs/example".into(),
+            ..Default::default()
+        };
+        m.embeds.push(Embed {
+            kind: Some("gifv".into()),
+            url: Some("https://klipy.com/gifs/example".into()),
+            thumbnail: Some(EmbedImage {
+                url: None,
+                proxy_url: Some("https://images-ext-1.discordapp.net/external/x.webp".into()),
+                width: Some(320),
+                height: Some(180),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        let (media, hide) = gif_media_for(&store, &m);
+        assert_eq!(media.len(), 1);
+        assert!(media[0].src.contains("images-ext-1.discordapp.net"));
+        assert!(hide);
+    }
+
+    #[test]
+    fn image_and_gif_attachments_become_inline_media() {
+        let gif = Attachment {
+            id: 1,
+            filename: "togif.gif".into(),
+            url: "https://cdn.discordapp.com/attachments/1/2/togif.gif?ex=1".into(),
+            content_type: Some("image/gif".into()),
+            width: Some(447),
+            height: Some(447),
+            ..Default::default()
+        };
+        let media = attachment_media(&gif).expect("gif attachment renders inline");
+        assert_eq!(media.width, 447);
+        assert!(media.src.contains("togif.gif"));
+
+        let json = Attachment {
+            id: 2,
+            filename: "data.json".into(),
+            url: "https://cdn.discordapp.com/attachments/1/2/data.json".into(),
+            content_type: Some("application/json".into()),
+            ..Default::default()
+        };
+        assert!(attachment_media(&json).is_none());
+    }
 }

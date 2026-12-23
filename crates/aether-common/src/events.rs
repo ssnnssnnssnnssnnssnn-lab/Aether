@@ -122,6 +122,9 @@ pub enum UiEvent {
         query: String,
         result: Result<Vec<GifItem>, String>,
     },
+    /// Result of `POST /auth/forgot` from the login screen's
+    /// "Forgot your password?" link.
+    ForgotPasswordResult(Result<(), String>),
     OpenLink { url: String },
     Toast {
         kind: ToastKind,
@@ -263,6 +266,8 @@ pub struct PageAnswer {
 #[derive(Clone, Debug)]
 pub enum Command {
     LoginEmail { login: String, password: String },
+    /// Request a password-reset email (`POST /auth/forgot` with `{login}`).
+    ForgotPassword { login: String },
     LoginTotp { code: String, ticket: String },
     QrBegin,
     QrCancel,

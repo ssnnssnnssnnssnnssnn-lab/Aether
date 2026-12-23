@@ -39,6 +39,9 @@ pub enum SegStyle {
     Strike,
     Spoiler(u64),
     Link(String),
+    /// Custom guild emoji token `<:name:id>` (static) or `<a:name:id>`
+    /// (animated), rendered as an inline CDN image.
+    CustomEmoji { id: String, name: String, animated: bool },
     Mention,
     Timestamp,
     Everyone,
@@ -374,6 +377,14 @@ pub fn inline(text: &str, spoiler_base: u64) -> Vec<Seg> {
             continue;
         }
 
+        if rest_str.starts_with("<:") || rest_str.starts_with("<a:") {
+            if let Some(seg) = parse_custom_emoji(&mut chars) {
+                p.flush();
+                p.segs.push(seg);
+                continue;
+            }
+        }
+
         if rest_str.starts_with(':') {
             if let Some(len) = emoji_len(&rest_str) {
                 let name: String = chars[1..len - 1].iter().collect();
@@ -389,6 +400,43 @@ pub fn inline(text: &str, spoiler_base: u64) -> Vec<Seg> {
     }
     p.flush();
     p.segs
+}
+
+/// Parse `<:name:id>` (static) / `<a:name:id>` (animated) custom emoji.
+fn parse_custom_emoji(chars: &mut Vec<char>) -> Option<Seg> {
+    let animated = chars.get(1) == Some(&'a');
+    let prefix_len = if animated { 3 } else { 2 }; // "<a:" or "<:"
+    if chars.first() != Some(&'<') || chars.get(prefix_len - 1) != Some(&':') {
+        return None;
+    }
+    let close = chars.iter().position(|&c| c == '>')?;
+    if close <= prefix_len || close > 100 {
+        return None;
+    }
+    let inner: String = chars[prefix_len..close].iter().collect();
+    let (name, id) = inner.split_once(':')?;
+    if name.is_empty() || name.chars().count() > 32 {
+        return None;
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '~'))
+    {
+        return None;
+    }
+    if id.is_empty() || id.len() > 24 || !id.chars().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let id_num: u64 = id.parse().ok()?;
+    chars.drain(0..close + 1);
+    Some(Seg {
+        text: String::new(),
+        style: SegStyle::CustomEmoji {
+            id: id_num.to_string(),
+            name: name.to_string(),
+            animated,
+        },
+    })
 }
 
 fn parse_timestamp(chars: &mut Vec<char>) -> Option<Seg> {
@@ -594,10 +642,15 @@ const EMOJI_SPRITE_SCALE: f32 = 1.42;
 /// egui's NotoEmoji fallback advance is ~1.053 × font size.
 const EMOJI_GLYPH_ADVANCE: f32 = 1.0533;
 
+enum InlineSource {
+    Bundled(&'static crate::assets::EmojiEntry),
+    Custom { id: String, animated: bool },
+}
+
 struct InlineEmoji {
     /// Char index of the placeholder glyph in the layout job text.
     char_start: usize,
-    entry: &'static crate::assets::EmojiEntry,
+    source: InlineSource,
 }
 
 /// Paint official emoji PNG sprites over the placeholder glyph slots of a
@@ -642,9 +695,21 @@ fn paint_inline_emoji(
         let slot = g.advance_width + extra;
         let cx = base.x + placed.pos.x + g.pos.x + slot * 0.5;
         let cy = base.y + placed.pos.y + placed.row.size.y * 0.5;
-        let url = crate::assets::emoji_url(&emoji.entry.file);
-        textures.request(&url);
-        if let Some(tex) = textures.get(&url) {
+        let (url, tex) = match &emoji.source {
+            InlineSource::Bundled(entry) => {
+                let url = crate::assets::emoji_url(&entry.file);
+                textures.request(&url);
+                let tex = textures.get(&url);
+                (url, tex)
+            }
+            InlineSource::Custom { id, animated } => {
+                let url = crate::assets::custom_emoji_url(id, *animated);
+                let tex = textures.get_animated(ui.ctx(), &url);
+                (url, tex)
+            }
+        };
+        let _ = url;
+        if let Some(tex) = tex {
             let r = Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(sprite));
             ui.painter().image(tex.id(), r, uv, Color32::WHITE);
         }
@@ -689,6 +754,7 @@ fn seg_visual(seg: &Seg, resolved: &Resolve) -> (String, SegFmt) {
             seg.text.clone(),
             SegFmt { color: theme::TEXT_LINK, underline: true, ..normal },
         ),
+        SegStyle::CustomEmoji { name, .. } => (format!(":{name}:"), normal),
         SegStyle::Mention => {
             let name = seg
                 .text
@@ -956,6 +1022,30 @@ fn build_job_full(segs: &[Seg], resolved: &Resolve, width: f32, font_size: f32) 
             });
         };
         let seg_start = job.text.len();
+        if let SegStyle::CustomEmoji { id, name, animated } = &seg.style {
+            if hide_emoji {
+                let mut hidden = base;
+                hidden.color = Color32::TRANSPARENT;
+                hidden.extra_letter_spacing = extra_letter_spacing;
+                emojis.push(InlineEmoji {
+                    char_start: job.text.chars().count(),
+                    source: InlineSource::Custom {
+                        id: id.clone(),
+                        animated: *animated,
+                    },
+                });
+                push(
+                    &mut job,
+                    EMOJI_PLACEHOLDER.encode_utf8(&mut placeholder_buf),
+                    hidden,
+                );
+            } else {
+                // No texture store (previews/tests): show the shortcode.
+                push(&mut job, &format!(":{name}:"), base);
+            }
+            seg_ranges.push((seg_start, job.text.len()));
+            continue;
+        }
         if !hide_emoji {
             push(&mut job, &text, base);
         } else {
@@ -967,7 +1057,7 @@ fn build_job_full(segs: &[Seg], resolved: &Resolve, width: f32, font_size: f32) 
                 hidden.extra_letter_spacing = extra_letter_spacing;
                 emojis.push(InlineEmoji {
                     char_start: job.text.chars().count(),
-                    entry: run.entry,
+                    source: InlineSource::Bundled(run.entry),
                 });
                 push(
                     &mut job,
@@ -1082,6 +1172,39 @@ mod tests {
         // Unknown names and code spans stay literal.
         assert_eq!(plain(":this_is_not_real:"), ":this_is_not_real:");
         assert_eq!(plain("`:rocket:`"), ":rocket:");
+    }
+
+    #[test]
+    fn parses_custom_emoji_tokens() {
+        let blocks = parse("hi <:party_blob:123456789012345678> and <a:dance:987654321098765432>");
+        let segs = match &blocks[0] {
+            Block::Paragraph(s) => s,
+            _ => panic!("expected paragraph"),
+        };
+        let customs: Vec<(&str, &str, bool)> = segs
+            .iter()
+            .filter_map(|s| match &s.style {
+                SegStyle::CustomEmoji { id, name, animated } => {
+                    Some((id.as_str(), name.as_str(), *animated))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            customs,
+            vec![
+                ("123456789012345678", "party_blob", false),
+                ("987654321098765432", "dance", true),
+            ]
+        );
+        // Plain-text previews keep a readable shortcode.
+        assert_eq!(
+            plain("hello <:party_blob:123456789012345678>"),
+            "hello :party_blob:"
+        );
+        // Malformed tokens stay literal.
+        assert_eq!(plain("<:nopetoken>"), "<:nopetoken>");
+        assert_eq!(plain("`:party:1`"), ":party:1");
     }
 
     #[test]

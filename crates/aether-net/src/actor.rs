@@ -99,6 +99,18 @@ fn handle_command(
             });
         }
 
+        Command::ForgotPassword { login } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let result = rest.forgot_password(&login).await;
+                if let Err(e) = &result {
+                    tracing::warn!("forgot-password request failed: {e}");
+                }
+                let _ = ev.send(UiEvent::ForgotPasswordResult(result));
+            });
+        }
+
         Command::LoginTotp { code, ticket } => {
             let rest = rest.clone();
             let ev = ev.clone();

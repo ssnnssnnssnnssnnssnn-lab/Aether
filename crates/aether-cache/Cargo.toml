@@ -9,3 +9,4 @@ image = { workspace = true }
 moka = { workspace = true }
 reqwest = { workspace = true }
 tokio = { workspace = true }
+rasterlottie = { workspace = true }

@@ -70,11 +70,21 @@ impl TextureStore {
                             let res: Option<Arc<Animation>> =
                                 if crate::assets::is_bundle_url(&url) {
                                     crate::assets::load_bundle_animation(&url).map(Arc::new)
+                                } else if url.contains("/stickers/")
+                                    && url
+                                        .split(['?', '#'])
+                                        .next()
+                                        .unwrap_or(&url)
+                                        .to_ascii_lowercase()
+                                        .ends_with(".json")
+                                {
+                                    // Lottie sticker: rasterize the JSON frames
+                                    // on the image thread (capped at 30 fps).
+                                    cache.get_lottie_animation(&url, 160).await.ok()
                                 } else if url.contains("/stickers/") {
                                     // Custom guild stickers: the media CDN serves
-                                    // APNG for animated stickers and PNG for
-                                    // static ones (both downscaled to 160px,
-                                    // frame delays preserved).
+                                    // PNG/APNG/GIF (downscaled to 160px, frame
+                                    // delays preserved).
                                     cache.get_animation(&url).await.ok()
                                 } else if is_animated_media_url(&url) {
                                     // Chat GIFs, animated WebP previews and

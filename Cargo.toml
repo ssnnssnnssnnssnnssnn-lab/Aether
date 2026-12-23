@@ -12,7 +12,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-version = "0.1.0"
+version = "0.1.1"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -43,6 +43,7 @@ base64 = "0.23"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
+rasterlottie = { version = "0.3", default-features = false }
 
 aether-models = { path = "crates/aether-models" }
 aether-common = { path = "crates/aether-common" }

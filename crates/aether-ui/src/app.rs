@@ -1657,6 +1657,16 @@ impl AetherApp {
                         }
                     }
                 }
+                // Debug aid: AETHER_DEBUG_OPEN_CHANNEL=<channel id> opens a
+                // specific text channel/DM from READY (live UI inspection).
+                if let Ok(v) = std::env::var("AETHER_DEBUG_OPEN_CHANNEL") {
+                    if let Ok(cid) = v.trim().parse::<u64>() {
+                        if let Some(ch) = self.store.channels.get(&cid).cloned() {
+                            self.store.selected_guild = ch.guild_id;
+                            self.select_channel(cid);
+                        }
+                    }
+                }
             }
             UiEvent::GuildCreate(guild) => {
                 for ch in &guild.channels {
@@ -2088,6 +2098,22 @@ impl AetherApp {
                 if let Some(page) = self.login_page.as_ref() {
                     if let Ok(answer) = serde_json::from_str::<PageAnswer>(&json) {
                         page.deliver(&answer);
+                    }
+                }
+            }
+            UiEvent::ForgotPasswordResult(result) => {
+                self.store.login.resetting = false;
+                match result {
+                    Ok(()) => {
+                        self.store.login.reset_ok = true;
+                        self.store.login.reset_message = Some(
+                            "Password reset email sent. Check your inbox for the reset link."
+                                .into(),
+                        );
+                    }
+                    Err(e) => {
+                        self.store.login.reset_ok = false;
+                        self.store.login.reset_message = Some(e);
                     }
                 }
             }

@@ -157,6 +157,9 @@ pub struct Attachment {
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
 pub struct Embed {
+    /// Embed type: `rich`, `image`, `video`, `gifv`, `article`, `link`, ...
+    #[serde(rename = "type")]
+    pub kind: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,
     pub url: Option<String>,

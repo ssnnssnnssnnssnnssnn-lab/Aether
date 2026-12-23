@@ -154,12 +154,32 @@ pub fn sticker_render_url(item: &aether_models::StickerItem) -> Option<String> {
         return Some(sticker_url(&item.id));
     }
     match item.format_type {
+        // Official format types: 1 = PNG, 2 = APNG, 3 = Lottie, 4 = GIF.
+        // The media CDN serves PNG/APNG as `.png` and GIF stickers as `.gif`.
+        4 => Some(format!(
+            "https://media.discordapp.net/stickers/{}.gif?size=160",
+            item.id
+        )),
         0 | 1 | 2 => Some(format!(
             "https://media.discordapp.net/stickers/{}.png?size=160",
             item.id
         )),
+        // Lottie stickers are served as JSON and rasterized client-side.
+        3 => Some(format!(
+            "https://media.discordapp.net/stickers/{}.json?size=160",
+            item.id
+        )),
         _ => None,
     }
+}
+
+/// CDN URL for a custom guild emoji token (`<:name:id>` / `<a:name:id>`).
+pub fn custom_emoji_url(id: &str, animated: bool) -> String {
+    format!(
+        "https://cdn.discordapp.com/emojis/{}.{}?size=64",
+        id,
+        if animated { "gif" } else { "png" }
+    )
 }
 
 /// `bundle://` URL for an emoji PNG.
@@ -336,11 +356,21 @@ mod tests {
         assert!(sticker_render_url(&custom)
             .unwrap()
             .starts_with("https://media.discordapp.net/stickers/123.png"));
+        let custom_gif = aether_models::StickerItem {
+            id: "123".into(),
+            name: "gif sticker".into(),
+            format_type: 4,
+        };
+        assert!(sticker_render_url(&custom_gif)
+            .unwrap()
+            .starts_with("https://media.discordapp.net/stickers/123.gif"));
         let custom_lottie = aether_models::StickerItem {
             format_type: 3,
             ..custom
         };
-        assert!(sticker_render_url(&custom_lottie).is_none());
+        assert!(sticker_render_url(&custom_lottie)
+            .unwrap()
+            .ends_with(".json?size=160"));
     }
 
     #[test]
