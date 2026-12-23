@@ -1,0 +1,22 @@
+[package]
+name = "aether-ui"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+aether-models = { workspace = true }
+aether-cache = { workspace = true }
+aether-net = { workspace = true }
+aether-auth = { workspace = true }
+
+eframe = { workspace = true }
+egui = { workspace = true }
+image = { workspace = true }
+tokio = { workspace = true }
+flume = { workspace = true }
+chrono = { workspace = true }
+indexmap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+qrcode = { workspace = true }
+tracing = { workspace = true }

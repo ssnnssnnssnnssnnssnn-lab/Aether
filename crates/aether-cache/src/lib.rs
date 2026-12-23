@@ -1,0 +1,348 @@
+//! In-memory media cache (moka) with background fetch + decode.
+//!
+//! All network I/O and image decoding happen on the async runtime; the UI
+//! thread only ever receives fully decoded `egui::ColorImage`s. Avatars are
+//! circle-cropped and guild icons squircle-cropped to alpha so they can be
+//! painted directly with `Painter::image`.
+
+
+use image::AnimationDecoder;
+use moka::future::Cache;
+use std::io::Cursor;
+use std::sync::Arc;
+
+/// A still or animated image decoded into egui-ready frames. Still images have
+/// a single frame (and a zero delay); animated WebP / APNG stickers carry one
+/// frame per animation frame plus its display duration in milliseconds.
+#[derive(Clone)]
+pub struct Animation {
+    pub frames: Vec<egui::ColorImage>,
+    pub delays_ms: Vec<u32>,
+}
+
+impl Animation {
+    pub fn still(img: egui::ColorImage) -> Self {
+        Self { frames: vec![img], delays_ms: vec![0] }
+    }
+
+    pub fn is_animated(&self) -> bool {
+        self.frames.len() > 1
+    }
+
+    pub fn total_ms(&self) -> u64 {
+        self.delays_ms.iter().map(|&d| d.max(1) as u64).sum()
+    }
+
+    fn weight_bytes(&self) -> u32 {
+        let px: usize = self
+            .frames
+            .iter()
+            .map(|f| f.size[0] * f.size[1] * 4)
+            .sum();
+        px.min(u32::MAX as usize) as u32
+    }
+}
+
+#[derive(Clone)]
+pub struct ImageCache {
+    cache: Cache<String, Arc<egui::ColorImage>>,
+    anim_cache: Cache<String, Arc<Animation>>,
+    http: reqwest::Client,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Crop {
+    Circle,
+    Squircle,
+    None,
+}
+
+impl ImageCache {
+    pub fn new() -> Self {
+        let http = reqwest::Client::builder()
+            .user_agent("Aether/0.1")
+            .build()
+            .unwrap_or_default();
+        Self {
+            cache: Cache::builder()
+                .max_capacity(128 * 1024 * 1024) // decoded bytes budget
+                .build(),
+            anim_cache: Cache::builder()
+                .max_capacity(256 * 1024 * 1024) // decoded animation frames budget
+                .weigher(|_k: &String, v: &Arc<Animation>| v.weight_bytes())
+                .build(),
+            http,
+        }
+    }
+
+    /// Fetch, decode, crop and cache. Never blocks the caller's thread for long.
+    pub async fn get(&self, url: &str) -> Result<Arc<egui::ColorImage>, String> {
+        if let Some(hit) = self.cache.get(url).await {
+            return Ok(hit);
+        }
+        let bytes = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("image fetch {url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("image read {url}: {e}"))?;
+
+        let crop = if url.contains("/avatars/") || url.contains("/embed/avatars/") {
+            Crop::Circle
+        } else if url.contains("/icons/") || url.contains("/guilds/") || url.contains("/banners/") {
+            Crop::Squircle
+        } else {
+            Crop::None
+        };
+
+        let img =
+            tokio::task::spawn_blocking(move || decode_and_crop(&bytes, crop))
+                .await
+                .map_err(|e| format!("decode task panicked: {e}"))??;
+
+        let img = Arc::new(img);
+        self.cache.insert(url.to_string(), img.clone()).await;
+        Ok(img)
+    }
+
+    /// Fetch and decode an animated image (APNG / animated WebP), falling back
+    /// to a single-frame [`Animation`] for still images. Used for custom
+    /// (non-bundled) Discord stickers served from the media CDN.
+    pub async fn get_animation(&self, url: &str) -> Result<Arc<Animation>, String> {
+        self.get_animation_sized(url, 160).await
+    }
+
+    /// Like [`Self::get_animation`] with an explicit longest-side downscale
+    /// cap. Used for chat GIFs (larger) versus stickers (160px).
+    pub async fn get_animation_sized(&self, url: &str, max_px: u32) -> Result<Arc<Animation>, String> {
+        let key = format!("{max_px}:{url}");
+        if let Some(hit) = self.anim_cache.get(&key).await {
+            return Ok(hit);
+        }
+        let bytes = self
+            .http
+            .get(url)
+            .send()
+            .await
+            .map_err(|e| format!("image fetch {url}: {e}"))?
+            .bytes()
+            .await
+            .map_err(|e| format!("image read {url}: {e}"))?;
+        let anim = tokio::task::spawn_blocking(move || decode_animation(&bytes, max_px))
+            .await
+            .map_err(|e| format!("decode task panicked: {e}"))??;
+        let anim = Arc::new(anim);
+        self.anim_cache.insert(key, anim.clone()).await;
+        Ok(anim)
+    }
+}
+
+/// Decode an animated GIF / WebP / APNG (or a still image of those formats)
+/// from memory into an [`Animation`], downscaling frames whose longest side
+/// exceeds `max_px`. Frame delays of zero fall back to 100 ms.
+pub fn decode_animation(bytes: &[u8], max_px: u32) -> Result<Animation, String> {
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return decode_gif_animation(bytes, max_px);
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return decode_webp_animation(bytes, max_px);
+    }
+    if bytes.len() >= 8 && bytes[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        return decode_png_animation(bytes, max_px);
+    }
+    Err("unsupported animated image format".into())
+}
+
+/// Decode a GIF (single frame or animated) with the `image` crate's GIF
+/// decoder; delays come from the Graphic Control Extension.
+fn decode_gif_animation(bytes: &[u8], max_px: u32) -> Result<Animation, String> {
+    let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes))
+        .map_err(|e| format!("gif decode: {e}"))?;
+    let frames = decoder
+        .into_frames()
+        .collect_frames()
+        .map_err(|e| format!("gif animation decode: {e}"))?;
+    if frames.is_empty() {
+        return Err("gif contained no frames".into());
+    }
+    let mut out_frames = Vec::with_capacity(frames.len());
+    let mut delays = Vec::with_capacity(frames.len());
+    for f in frames {
+        let (num, den) = f.delay().numer_denom_ms();
+        delays.push(frame_delay_ms(num, den));
+        out_frames.push(color_from_rgba(f.into_buffer(), max_px));
+    }
+    if out_frames.len() == 1 {
+        delays[0] = 0;
+    }
+    Ok(Animation { frames: out_frames, delays_ms: delays })
+}
+
+fn decode_webp_animation(bytes: &[u8], max_px: u32) -> Result<Animation, String> {
+    let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes))
+        .map_err(|e| format!("webp decode: {e}"))?;
+    if !decoder.has_animation() {
+        let img = image::load_from_memory_with_format(bytes, image::ImageFormat::WebP)
+            .map_err(|e| format!("webp decode: {e}"))?;
+        return Ok(Animation::still(color_from_dynamic(img, max_px)));
+    }
+    let frames = decoder
+        .into_frames()
+        .collect_frames()
+        .map_err(|e| format!("webp animation decode: {e}"))?;
+    if frames.is_empty() {
+        return Err("webp animation contained no frames".into());
+    }
+    let mut out_frames = Vec::with_capacity(frames.len());
+    let mut delays = Vec::with_capacity(frames.len());
+    for f in frames {
+        let (num, den) = f.delay().numer_denom_ms();
+        delays.push(frame_delay_ms(num, den));
+        out_frames.push(color_from_rgba(f.into_buffer(), max_px));
+    }
+    if out_frames.len() == 1 {
+        delays[0] = 0;
+    }
+    Ok(Animation { frames: out_frames, delays_ms: delays })
+}
+
+fn decode_png_animation(bytes: &[u8], max_px: u32) -> Result<Animation, String> {
+    let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes))
+        .map_err(|e| format!("png decode: {e}"))?;
+    let is_apng = decoder.is_apng().map_err(|e| format!("png decode: {e}"))?;
+    if !is_apng {
+        let img = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            .map_err(|e| format!("png decode: {e}"))?;
+        return Ok(Animation::still(color_from_dynamic(img, max_px)));
+    }
+    let frames = decoder
+        .apng()
+        .map_err(|e| format!("apng decode: {e}"))?
+        .into_frames()
+        .collect_frames()
+        .map_err(|e| format!("apng decode: {e}"))?;
+    if frames.is_empty() {
+        return Err("apng contained no frames".into());
+    }
+    let mut out_frames = Vec::with_capacity(frames.len());
+    let mut delays = Vec::with_capacity(frames.len());
+    for f in frames {
+        let (num, den) = f.delay().numer_denom_ms();
+        delays.push(frame_delay_ms(num, den));
+        out_frames.push(color_from_rgba(f.into_buffer(), max_px));
+    }
+    if out_frames.len() == 1 {
+        delays[0] = 0;
+    }
+    Ok(Animation { frames: out_frames, delays_ms: delays })
+}
+
+fn frame_delay_ms(num: u32, den: u32) -> u32 {
+    if num == 0 || den == 0 {
+        return 100;
+    }
+    ((num as f64 / den as f64).round() as u32).max(10)
+}
+
+fn target_dims(w: u32, h: u32, max_px: u32) -> (u32, u32) {
+    let longest = w.max(h);
+    if longest <= max_px || longest == 0 {
+        return (w, h);
+    }
+    let scale = max_px as f64 / longest as f64;
+    (
+        ((w as f64 * scale).round() as u32).max(1),
+        ((h as f64 * scale).round() as u32).max(1),
+    )
+}
+
+fn color_from_rgba(img: image::RgbaImage, max_px: u32) -> egui::ColorImage {
+    let (w, h) = img.dimensions();
+    let (tw, th) = target_dims(w, h, max_px);
+    let img = if (tw, th) != (w, h) {
+        image::imageops::resize(&img, tw, th, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    let (w, h) = img.dimensions();
+    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], img.as_raw())
+}
+
+fn color_from_dynamic(img: image::DynamicImage, max_px: u32) -> egui::ColorImage {
+    color_from_rgba(img.to_rgba8(), max_px)
+}
+
+fn decode_and_crop(bytes: &[u8], crop: Crop) -> Result<egui::ColorImage, String> {
+    let img = image::load_from_memory(bytes).map_err(|e| format!("image decode: {e}"))?;
+    let img = img.resize(160, 160, image::imageops::FilterType::Triangle);
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let mut pixels = rgba.into_raw();
+    match crop {
+        Crop::Circle => circle_crop(&mut pixels, w, h),
+        Crop::Squircle => squircle_crop(&mut pixels, w, h, 0.30),
+        Crop::None => {}
+    }
+    Ok(egui::ColorImage::from_rgba_unmultiplied(
+        [w as usize, h as usize],
+        &pixels,
+    ))
+}
+
+/// Softly zeroes alpha outside the circle (1px feather).
+fn circle_crop(px: &mut [u8], w: u32, h: u32) {
+    let (w, h) = (w as f32, h as f32);
+    let cx = w / 2.0;
+    let cy = h / 2.0;
+    let r = w.min(h) / 2.0;
+    for y in 0..(h as u32) {
+        for x in 0..(w as u32) {
+            let dx = x as f32 + 0.5 - cx;
+            let dy = y as f32 + 0.5 - cy;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let idx = ((y as usize * w as usize) + x as usize) * 4 + 3;
+            if idx + 1 > px.len() {
+                continue;
+            }
+            if dist > r {
+                px[idx] = 0;
+            } else if dist > r - 1.0 {
+                let t = (r - dist).clamp(0.0, 1.0);
+                px[idx] = (px[idx] as f32 * t) as u8;
+            }
+        }
+    }
+}
+
+/// Rounded-square crop (Discord's squircle uses ~30% corner radius).
+fn squircle_crop(px: &mut [u8], w: u32, h: u32, radius_frac: f32) {
+    let (w, h) = (w as f32, h as f32);
+    let r = (w.min(h) * radius_frac).min(w / 2.0).min(h / 2.0);
+    for y in 0..(h as u32) {
+        for x in 0..(w as u32) {
+            let dx = x as f32 + 0.5;
+            let dy = y as f32 + 0.5;
+            // Signed-rounded-box corner distance: how far past the inner
+            // (non-corner) rectangle this pixel lies, per axis. Zero inside
+            // the straight middle band, growing only in the four corners.
+            let qx = ((dx - w / 2.0).abs() - (w / 2.0 - r)).max(0.0);
+            let qy = ((dy - h / 2.0).abs() - (h / 2.0 - r)).max(0.0);
+            let dist = (qx * qx + qy * qy).sqrt();
+            let idx = ((y as usize * w as usize) + x as usize) * 4 + 3;
+            if idx + 1 > px.len() {
+                continue;
+            }
+            if qx > 0.0 && qy > 0.0 {
+                if dist > r {
+                    px[idx] = 0;
+                } else if dist > r - 1.0 {
+                    let t = (r - dist).clamp(0.0, 1.0);
+                    px[idx] = (px[idx] as f32 * t) as u8;
+                }
+            }
+        }
+    }
+}

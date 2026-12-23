@@ -1,0 +1,1831 @@
+//! UI-side application state (`Store`) plus query helpers the views need.
+
+use aether_models::{
+    Activity, AuthSession, Channel, CustomStatus, Guild, HarvestStatus, Member, Message, Presence,
+    PresenceStatus, Reaction, ReactionEmoji, Relationship, SafetyHub, User, UserProfile,
+};
+use chrono::{DateTime, Local};
+use indexmap::IndexMap;
+use std::collections::{HashMap, HashSet};
+use std::time::Instant;
+
+use aether_net::events::{GifItem, QrEvent, ReactionAction, ToastKind};
+use aether_net::GatewayState;
+
+use crate::theme;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Login,
+    Main,
+}
+
+#[derive(Clone, PartialEq)]
+pub enum LoginStep {
+    Form,
+    Totp { ticket: String },
+    Qr,
+}
+
+#[derive(Clone)]
+pub struct LoginUi {
+    pub step: LoginStep,
+    pub login: String,
+    pub password: String,
+    pub totp_code: String,
+    pub busy: Option<String>,
+    pub error: Option<String>,
+    pub qr_url: Option<String>,
+    pub qr_status: Option<String>,
+    pub qr_failed: bool,
+}
+
+impl Default for LoginUi {
+    fn default() -> Self {
+        Self {
+            step: LoginStep::Form,
+            login: String::new(),
+            password: String::new(),
+            totp_code: String::new(),
+            busy: None,
+            error: None,
+            qr_url: None,
+            qr_status: None,
+            qr_failed: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Popout {
+    /// profile card anchored near an avatar
+    Profile { user_id: u64, at: egui::Pos2 },
+    /// emoji picker; `react_to` adds the picked emoji as a reaction on that
+    /// message instead of inserting it into the composer draft.
+    EmojiPicker { at: egui::Pos2, react_to: Option<u64> },
+    /// Account status menu (Online / Idle / Do Not Disturb / Invisible).
+    StatusPicker { at: egui::Pos2 },
+    /// Own-account profile popout opened from the floating user panel.
+    /// `anchor` is the bottom-left point 14px above the account row.
+    AccountPanel { anchor: egui::Pos2, status_open: bool },
+    /// Input/output audio device menu opened from the mic/headphones chevron
+    /// (or right-clicking the corresponding button). `anchor` is the
+    /// bottom-left point 4px above the split button group.
+    AudioMenu { input: bool, anchor: egui::Pos2 },
+    /// Sticker picker (default sticker packs bundled from the official client).
+    StickerPicker { at: egui::Pos2 },
+    /// GIF picker (official Klipy-backed `/gifs/trending-gifs` + `/gifs/search`).
+    GifPicker { at: egui::Pos2 },
+}
+
+/// Direct media info remembered for a GIF page URL. The official client sends
+/// the GIF's `url` as message content and Discord unfurls it; Aether keeps the
+/// item's `gif_src` locally so its own sent GIFs animate immediately.
+#[derive(Clone)]
+pub struct GifPreview {
+    pub src: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Pending "Delete Message" confirmation (Discord asks before deleting a
+/// message; the modal is rendered by `views::delete_confirm`).
+#[derive(Clone)]
+pub struct PendingDelete {
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub author_id: u64,
+    pub author_name: String,
+    /// One-line preview shown in the confirmation dialog.
+    pub preview: String,
+    /// True when the message is ours (affects the dialog wording).
+    pub own: bool,
+}
+
+impl PendingDelete {
+    pub fn for_message(m: &Message, own: bool) -> Self {
+        let raw = if !m.content.trim().is_empty() {
+            m.content.replace('\n', " ")
+        } else if let Some(st) = m.sticker_items.first() {
+            format!("[Sticker] {}", st.name)
+        } else if let Some(a) = m.attachments.first() {
+            format!("[Attachment] {}", a.filename)
+        } else {
+            "(no content)".to_string()
+        };
+        let preview = if raw.chars().count() > 160 {
+            format!("{}…", raw.chars().take(157).collect::<String>())
+        } else {
+            raw
+        };
+        Self {
+            channel_id: m.channel_id,
+            message_id: m.id,
+            author_id: m.author.id,
+            author_name: m.author.display_name().to_string(),
+            preview,
+            own,
+        }
+    }
+}
+
+/// Permission bits (Discord bitfield).
+pub const PERM_ADMINISTRATOR: u64 = 1 << 3;
+pub const PERM_MANAGE_MESSAGES: u64 = 1 << 13;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FriendsTab {
+    Online,
+    All,
+    Pending,
+    Blocked,
+    AddFriend,
+}
+
+#[derive(Clone)]
+pub struct Toast {
+    pub kind: ToastKind,
+    pub text: String,
+    pub born: Instant,
+}
+
+/// One "you were mentioned" entry for the Mentions inbox.
+#[derive(Clone)]
+pub struct MentionEntry {
+    pub guild_id: Option<u64>,
+    pub message: Message,
+}
+
+pub struct Store {
+    pub mode: Mode,
+    pub demo: bool,
+    pub me: Option<User>,
+    pub token: Option<String>,
+    pub gateway: GatewayState,
+
+    pub login: LoginUi,
+
+    pub guilds: IndexMap<u64, Guild>,
+    pub guild_channels: HashMap<u64, Vec<u64>>,
+    pub channels: HashMap<u64, Channel>,
+    pub dms: Vec<u64>,
+    pub messages: HashMap<u64, Vec<Message>>,
+    pub members: HashMap<u64, Vec<Member>>,
+    pub presences: HashMap<u64, Presence>,
+    /// Full profiles fetched from `/users/{id}/profile` (keyed by user id).
+    pub profiles: HashMap<u64, UserProfile>,
+    pub profiles_requested: HashSet<u64>,
+    pub typing: HashMap<u64, HashMap<u64, Instant>>,
+    pub unread_channels: HashSet<u64>,
+    pub mention_counts: HashMap<u64, u32>,
+    /// Channels whose history failed to load, keyed by channel id (e.g. a
+    /// channel this account has no access to).
+    pub channel_errors: HashMap<u64, String>,
+
+    pub selected_guild: Option<u64>,
+    pub selected_channel: Option<u64>,
+    pub members_visible: bool,
+    /// Right-side recipient profile panel in DMs (toggled from the DM header).
+    pub dm_profile_visible: bool,
+    /// User Settings → Notifications: suppress non-error toasts.
+    pub suppress_toasts: bool,
+    /// User Settings → Voice & Video (percent, 0–100).
+    pub input_volume: f32,
+    pub output_volume: f32,
+    /// Channel search filter typed into the chat header search box.
+    pub search_query: String,
+    /// Pinned messages per channel + whether the Pinned Messages panel is open.
+    pub pins: HashMap<u64, Vec<Message>>,
+    pub pins_open: bool,
+    /// Friends / relationships (friends, pending requests, blocked).
+    pub relationships: IndexMap<u64, Relationship>,
+    pub friends_tab: FriendsTab,
+    pub add_friend_input: String,
+    pub add_friend_busy: bool,
+    /// Message being replied to, per channel (composer reply bar).
+    pub draft_replies: HashMap<u64, u64>,
+    /// Quick switcher (Ctrl+K) state.
+    pub quick_open: bool,
+    pub quick_query: String,
+    pub quick_index: usize,
+    pub settings_open: bool,
+    pub settings_tab: String,
+    /// `READY.auth_session_id_hash`: identifies this device in `/auth/sessions`.
+    pub auth_session_id_hash: Option<String>,
+    /// Account Standing (`GET /safety-hub/@me`).
+    pub account_standing: Option<SafetyHub>,
+    pub account_standing_loading: bool,
+    pub account_standing_error: Option<String>,
+    /// Logged-in devices (`GET /auth/sessions`).
+    pub sessions: Option<Vec<AuthSession>>,
+    pub sessions_loading: bool,
+    pub sessions_error: Option<String>,
+    /// Data export request status (`GET/POST /users/@me/harvest`).
+    pub harvest_status: Option<HarvestStatus>,
+    pub harvest_loading: bool,
+    pub harvest_error: Option<String>,
+    pub popout: Option<Popout>,
+    /// Message awaiting delete confirmation (modal dialog).
+    pub pending_delete: Option<PendingDelete>,
+    pub toasts: Vec<Toast>,
+    pub collapsed_categories: HashSet<u64>,
+    pub spoilers_revealed: HashSet<u64>,
+    pub drafts: HashMap<u64, String>,
+    pub self_mute: bool,
+    pub self_deaf: bool,
+    /// Our own selected presence status (gateway op 3). Unlike the presence
+    /// map this can be `Invisible`; it is reset to `Online` on every new
+    /// gateway session (IDENTIFY announces online).
+    pub my_status: PresenceStatus,
+    /// Known threads keyed by thread channel id (they are also in `channels`
+    /// so every chat view works unchanged).
+    pub threads: IndexMap<u64, Channel>,
+    /// Archived public threads fetched over REST, per parent channel id.
+    pub archived_threads: HashMap<u64, Vec<Channel>>,
+    /// Parent channel ids whose archived threads were already requested.
+    pub archived_loaded: HashSet<u64>,
+    /// Threads side panel and Mentions inbox panel visibility.
+    pub threads_open: bool,
+    pub inbox_open: bool,
+    /// Messages that mentioned us (newest first), for the Mentions inbox.
+    pub mentions_inbox: Vec<MentionEntry>,
+    /// Users we only know by id + name (e.g. from TYPING_START user_id/name).
+    pub user_names: HashMap<u64, String>,
+    /// Emoji picker state: active category tab (0-based) + search query.
+    pub emoji_tab: usize,
+    pub emoji_query: String,
+    /// Sticker picker state: selected pack index.
+    pub sticker_pack: usize,
+    /// GIF picker state. Trending results are cached for the session; search
+    /// results are keyed by the query they answer.
+    pub gif_query: String,
+    pub gif_last_query: String,
+    pub gif_search_timer: Option<Instant>,
+    pub gif_search_requested_for: String,
+    pub gif_search_loading: bool,
+    pub gif_search_error: Option<String>,
+    pub gif_results: Vec<GifItem>,
+    pub gif_results_query: String,
+    pub gif_trending: Vec<GifItem>,
+    pub gif_trending_loading: bool,
+    pub gif_trending_error: Option<String>,
+    pub gif_trending_loaded: bool,
+    /// Page URL → direct GIF source for GIFs sent/received in this session.
+    pub gif_previews: HashMap<String, GifPreview>,
+}
+
+impl Default for Store {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Login,
+            demo: false,
+            me: None,
+            token: None,
+            gateway: GatewayState::Disconnected,
+            login: LoginUi::default(),
+            guilds: IndexMap::new(),
+            guild_channels: HashMap::new(),
+            channels: HashMap::new(),
+            dms: Vec::new(),
+            messages: HashMap::new(),
+            members: HashMap::new(),
+            presences: HashMap::new(),
+            profiles: HashMap::new(),
+            profiles_requested: HashSet::new(),
+            typing: HashMap::new(),
+            unread_channels: HashSet::new(),
+            mention_counts: HashMap::new(),
+            channel_errors: HashMap::new(),
+            selected_guild: None,
+            selected_channel: None,
+            members_visible: true,
+            dm_profile_visible: true,
+            suppress_toasts: false,
+            input_volume: 100.0,
+            output_volume: 100.0,
+            search_query: String::new(),
+            pins: HashMap::new(),
+            pins_open: false,
+            relationships: IndexMap::new(),
+            friends_tab: FriendsTab::Online,
+            add_friend_input: String::new(),
+            add_friend_busy: false,
+            draft_replies: HashMap::new(),
+            quick_open: false,
+            quick_query: String::new(),
+            quick_index: 0,
+            settings_open: false,
+            settings_tab: "Account".into(),
+            auth_session_id_hash: None,
+            account_standing: None,
+            account_standing_loading: false,
+            account_standing_error: None,
+            sessions: None,
+            sessions_loading: false,
+            sessions_error: None,
+            harvest_status: None,
+            harvest_loading: false,
+            harvest_error: None,
+            popout: None,
+            pending_delete: None,
+            toasts: Vec::new(),
+            collapsed_categories: HashSet::new(),
+            spoilers_revealed: HashSet::new(),
+            drafts: HashMap::new(),
+            self_mute: false,
+            self_deaf: false,
+            my_status: PresenceStatus::Online,
+            threads: IndexMap::new(),
+            archived_threads: HashMap::new(),
+            archived_loaded: HashSet::new(),
+            threads_open: false,
+            inbox_open: false,
+            mentions_inbox: Vec::new(),
+            user_names: HashMap::new(),
+            emoji_tab: 0,
+            emoji_query: String::new(),
+            sticker_pack: 0,
+            gif_query: String::new(),
+            gif_last_query: String::new(),
+            gif_search_timer: None,
+            gif_search_requested_for: String::new(),
+            gif_search_loading: false,
+            gif_search_error: None,
+            gif_results: Vec::new(),
+            gif_results_query: String::new(),
+            gif_trending: Vec::new(),
+            gif_trending_loading: false,
+            gif_trending_error: None,
+            gif_trending_loaded: false,
+            gif_previews: HashMap::new(),
+        }
+    }
+}
+
+pub struct ChannelGroup {
+    pub category: Option<Channel>,
+    pub channels: Vec<Channel>,
+}
+
+impl Store {
+    pub fn status_of(&self, user_id: u64) -> PresenceStatus {
+        self.presences
+            .get(&user_id)
+            .map(|p| p.status)
+            .unwrap_or(PresenceStatus::Offline)
+    }
+
+    /// Visual presence indicator for avatars, mirroring the official client's
+    /// `StatusIcon` selection: our own selected status (`Invisible` → the
+    /// offline ring), the purple streaming glyph when online with a live
+    /// type-1 streaming activity, otherwise the gateway presence status
+    /// (`IDLE` → idle, `DND` → dnd, `OFFLINE`/`INVISIBLE` → offline ring).
+    pub fn indicator_of(&self, user_id: u64) -> crate::textures::StatusIcon {
+        use crate::textures::StatusIcon;
+        if let Some(me) = &self.me {
+            if me.id == user_id {
+                return StatusIcon::from_status(self.my_status);
+            }
+        }
+        match self.presences.get(&user_id) {
+            Some(p) if p.status == PresenceStatus::Online && p.activities.iter().any(|a| a.kind == 1) => {
+                StatusIcon::Streaming
+            }
+            Some(p) => StatusIcon::from_status(p.status),
+            None => StatusIcon::Offline,
+        }
+    }
+
+    // ── Threads ─────────────────────────────────────────────────────────
+
+    /// Register or refresh a thread channel (keeps `channels` in sync so the
+    /// chat view and markdown resolvers see it as a normal channel).
+    pub fn upsert_thread(&mut self, thread: Channel) {
+        let id = thread.id;
+        if id == 0 {
+            return;
+        }
+        self.channels.insert(id, thread.clone());
+        self.threads.insert(id, thread);
+    }
+
+    /// Remove a thread; returns the removed thread channel (for its parent id).
+    pub fn remove_thread(&mut self, thread_id: u64) -> Option<Channel> {
+        let removed = self.threads.shift_remove(&thread_id);
+        self.channels.remove(&thread_id);
+        self.messages.remove(&thread_id);
+        self.unread_channels.remove(&thread_id);
+        self.mention_counts.remove(&thread_id);
+        self.draft_replies.remove(&thread_id);
+        self.typing.remove(&thread_id);
+        for list in self.archived_threads.values_mut() {
+            list.retain(|t| t.id != thread_id);
+        }
+        removed
+    }
+
+    /// Non-archived threads under a parent channel, most recently active first.
+    pub fn threads_of(&self, parent_id: u64) -> Vec<u64> {
+        let mut list: Vec<&Channel> = self
+            .threads
+            .values()
+            .filter(|t| t.parent_id == Some(parent_id) && !t.is_archived())
+            .collect();
+        list.sort_by(|a, b| {
+            b.last_message_id
+                .unwrap_or(0)
+                .cmp(&a.last_message_id.unwrap_or(0))
+                .then(b.id.cmp(&a.id))
+        });
+        list.into_iter().map(|t| t.id).collect()
+    }
+
+    /// Every known thread of a parent channel (all in `threads`, archived or
+    /// not, newest activity first). The Threads panel splits these into
+    /// active/archived; REST-archived threads live in `threads` too once upserted.
+    pub fn all_threads_of(&self, parent_id: u64) -> Vec<Channel> {
+        let mut list: Vec<Channel> = self
+            .threads
+            .values()
+            .filter(|t| t.parent_id == Some(parent_id))
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| {
+            b.last_message_id
+                .unwrap_or(0)
+                .cmp(&a.last_message_id.unwrap_or(0))
+                .then(b.id.cmp(&a.id))
+        });
+        list
+    }
+
+    /// Parent channel id when `channel_id` is a thread.
+    pub fn thread_parent(&self, channel_id: u64) -> Option<u64> {
+        self.threads.get(&channel_id).and_then(|t| t.parent_id)
+    }
+
+    /// Guild that owns a channel or thread.
+    pub fn guild_of_channel(&self, channel_id: u64) -> Option<u64> {
+        self.channels.get(&channel_id).and_then(|c| c.guild_id)
+    }
+
+    // ── Mentions ────────────────────────────────────────────────────────
+
+    /// True when a message pings the current user (`@everyone`/`@here`, a user
+    /// mention in `mentions`, or `<@id>` / `<@!id>` in the content).
+    pub fn message_mentions_me(&self, m: &Message) -> bool {
+        let Some(me) = &self.me else {
+            return false;
+        };
+        if m.author.id == me.id {
+            return false;
+        }
+        if m.mention_everyone
+            || m.mentions.iter().any(|u| u.id == me.id)
+            || m.content.contains("@everyone")
+            || m.content.contains("@here")
+        {
+            return true;
+        }
+        let a = format!("<@{}>", me.id);
+        let b = format!("<@!{}>", me.id);
+        m.content.contains(&a) || m.content.contains(&b)
+    }
+
+    /// Add a message to the Mentions inbox (deduplicated, newest first).
+    pub fn record_mention(&mut self, guild_id: Option<u64>, m: &Message) {
+        if !self.message_mentions_me(m) {
+            return;
+        }
+        if self.mentions_inbox.iter().any(|e| e.message.id == m.id) {
+            return;
+        }
+        self.mentions_inbox.insert(
+            0,
+            MentionEntry {
+                guild_id,
+                message: m.clone(),
+            },
+        );
+        self.mentions_inbox.truncate(60);
+    }
+
+    /// Resolve any user we know about: ourselves, guild members, DM
+    /// recipients, or message authors seen in history. Profile popouts use
+    /// this so clicking someone in a DM doesn't fail just because they aren't
+    /// in any cached guild member list.
+    pub fn find_user(&self, user_id: u64) -> Option<User> {
+        // The full profile endpoint returns the richest user object (banner,
+        // accent_color, bio, pronouns) — prefer it when cached.
+        if let Some(user) = self
+            .profiles
+            .get(&user_id)
+            .and_then(|p| p.user.clone())
+        {
+            return Some(user);
+        }
+        if let Some(me) = &self.me {
+            if me.id == user_id {
+                return Some(me.clone());
+            }
+        }
+        for members in self.members.values() {
+            if let Some(user) = members
+                .iter()
+                .find(|m| m.user_id() == user_id)
+                .and_then(|m| m.user.clone())
+            {
+                return Some(user);
+            }
+        }
+        for rel in self.relationships.values() {
+            if let Some(user) = &rel.user {
+                if user.id == user_id {
+                    return Some(user.clone());
+                }
+            }
+        }
+        for channel in self.channels.values() {
+            if let Some(user) = channel.recipients.iter().find(|u| u.id == user_id) {
+                return Some(user.clone());
+            }
+        }
+        for list in self.messages.values() {
+            if let Some(m) = list.iter().find(|m| m.author.id == user_id) {
+                return Some(m.author.clone());
+            }
+        }
+        None
+    }
+
+    /// Primary rich activity (custom status excluded), in Discord's order.
+    pub fn primary_activity(&self, user_id: u64) -> Option<&Activity> {
+        self.presences
+            .get(&user_id)
+            .and_then(|p| p.activities.first())
+    }
+
+    pub fn custom_status_of(&self, user_id: u64) -> Option<&CustomStatus> {
+        self.presences
+            .get(&user_id)
+            .and_then(|p| p.custom_status.as_ref())
+    }
+
+    /// Short line for sidebars, DM rows and headers: the custom status if set
+    /// (emoji + text), otherwise the primary activity's name ("Spotify" for
+    /// Spotify).
+    pub fn activity_of(&self, user_id: u64) -> Option<String> {
+        let p = self.presences.get(&user_id)?;
+        if let Some(line) = p.custom_status.as_ref().and_then(|c| c.line()) {
+            if !line.is_empty() {
+                return Some(line);
+            }
+        }
+        p.activities.first().map(|a| {
+            if a.is_spotify() {
+                "Spotify".to_string()
+            } else {
+                a.name.clone()
+            }
+        })
+    }
+
+    /// "Playing Visual Studio Code" / "Listening to Spotify" / custom status —
+    /// the verbose line used on profile cards and the user area.
+    pub fn activity_line(&self, user_id: u64) -> Option<String> {
+        let p = self.presences.get(&user_id)?;
+        if let Some(line) = p.custom_status.as_ref().and_then(|c| c.line()) {
+            if !line.is_empty() {
+                return Some(line);
+            }
+        }
+        p.activities.first().map(|a| a.line())
+    }
+
+    /// Custom status if set, otherwise the plain status label ("Online", …).
+    /// Profile cards pair this with a separate rich-presence activity card.
+    pub fn presence_headline(&self, user_id: u64) -> String {
+        if let Some(line) = self.custom_status_of(user_id).and_then(|c| c.line()) {
+            if !line.is_empty() {
+                return line;
+            }
+        }
+        self.status_of(user_id).label().to_string()
+    }
+
+    /// Status line with rich fallback ("Online", "Idle", … when there's no
+    /// custom status or activity).
+    pub fn presence_line(&self, user_id: u64) -> String {
+        if let Some(line) = self.activity_line(user_id) {
+            return line;
+        }
+        self.status_of(user_id).label().to_string()
+    }
+
+    /// Sidebar channel list for a guild: unparented channels first, then each
+    /// category (in position order) with its children.
+    pub fn sidebar_groups(&self, guild_id: u64) -> Vec<ChannelGroup> {
+        let ids = match self.guild_channels.get(&guild_id) {
+            Some(ids) => ids,
+            None => return Vec::new(),
+        };
+        let channels: Vec<Channel> = ids
+            .iter()
+            .filter_map(|id| self.channels.get(id).cloned())
+            .filter(|c| !c.is_obfuscated())
+            .collect();
+
+        let mut loose: Vec<Channel> = channels
+            .iter()
+            .filter(|c| !c.is_category() && c.parent_id.is_none())
+            .cloned()
+            .collect();
+        loose.sort_by_key(|c| (c.position, c.id));
+
+        let mut cats: Vec<Channel> = channels.iter().filter(|c| c.is_category()).cloned().collect();
+        cats.sort_by_key(|c| (c.position, c.id));
+
+        let mut groups = Vec::new();
+        if !loose.is_empty() {
+            groups.push(ChannelGroup { category: None, channels: loose });
+        }
+        for cat in cats {
+            let mut children: Vec<Channel> = channels
+                .iter()
+                .filter(|c| !c.is_category() && c.parent_id == Some(cat.id))
+                .cloned()
+                .collect();
+            // Keep the same position ordering inside categories as top level.
+            children.sort_by_key(|c| (c.position, c.id));
+            groups.push(ChannelGroup { category: Some(cat), channels: children });
+        }
+        groups
+    }
+
+    /// DM channels for the sidebar ordered like Discord: most recent
+    /// conversation on top. Recency is the channel's `last_message_id`
+    /// (updated by READY and every incoming/sent message), falling back to the
+    /// newest cached message and finally the channel's own snowflake id
+    /// (creation time) for conversations without messages.
+    pub fn dm_list(&self) -> Vec<Channel> {
+        let mut list: Vec<Channel> = self
+            .dms
+            .iter()
+            .filter_map(|id| self.channels.get(id).cloned())
+            .collect();
+        let key = |c: &Channel| -> u64 {
+            let last_msg = self
+                .messages
+                .get(&c.id)
+                .and_then(|l| l.iter().map(|m| m.id).max())
+                .unwrap_or(0);
+            c.last_message_id.unwrap_or(0).max(last_msg).max(c.id)
+        };
+        list.sort_by(|a, b| key(b).cmp(&key(a)));
+        list
+    }
+
+    /// Record the newest message id of a channel (drives the DM recency
+    /// order and thread `last_message_id`).
+    pub fn set_last_message(&mut self, channel_id: u64, message_id: u64) {
+        if let Some(ch) = self.channels.get_mut(&channel_id) {
+            if ch.last_message_id.map_or(true, |l| message_id > l) {
+                ch.last_message_id = Some(message_id);
+            }
+        }
+    }
+
+    pub fn guild_members(&self, guild_id: u64) -> &[Member] {
+        self.members
+            .get(&guild_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
+    /// Member list sections like Discord: online members are grouped under
+    /// their highest hoisted role (highest position first); members without a
+    /// hoisted role fall under "ONLINE", offline members under "OFFLINE".
+    pub fn member_role_sections(&self, guild_id: u64) -> Vec<(String, Vec<Member>, bool)> {
+        let members = self.guild_members(guild_id);
+        let guild = self.guilds.get(&guild_id);
+        // (role id, role name, position, members)
+        let mut role_groups: Vec<(u64, String, i32, Vec<Member>)> = Vec::new();
+        let mut online_plain: Vec<Member> = Vec::new();
+        let mut offline: Vec<Member> = Vec::new();
+        for m in members {
+            let is_online = m
+                .user
+                .as_ref()
+                .map(|u| self.status_of(u.id).is_online())
+                .unwrap_or(false);
+            if !is_online {
+                offline.push(m.clone());
+                continue;
+            }
+            let best = guild.and_then(|g| {
+                g.roles
+                    .iter()
+                    .filter(|r| r.hoist && r.name != "@everyone" && m.roles.contains(&r.id))
+                    .max_by_key(|r| r.position)
+            });
+            match best {
+                Some(role) => {
+                    if let Some(entry) = role_groups.iter_mut().find(|(id, ..)| *id == role.id) {
+                        entry.3.push(m.clone());
+                    } else {
+                        role_groups.push((role.id, role.name.clone(), role.position, vec![m.clone()]));
+                    }
+                }
+                None => online_plain.push(m.clone()),
+            }
+        }
+        role_groups.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+        let sort = |v: &mut Vec<Member>| {
+            v.sort_by(|a, b| a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase()));
+        };
+        let mut out: Vec<(String, Vec<Member>, bool)> = Vec::new();
+        for (_, name, _, mut list) in role_groups {
+            sort(&mut list);
+            out.push((name, list, true));
+        }
+        if !online_plain.is_empty() {
+            sort(&mut online_plain);
+            out.push(("ONLINE".into(), online_plain, true));
+        }
+        if !offline.is_empty() {
+            sort(&mut offline);
+            out.push(("OFFLINE".into(), offline, false));
+        }
+        out
+    }
+
+    /// Members partitioned into online/offline buckets, sorted by display name.
+    pub fn member_sections(&self, guild_id: u64) -> (Vec<Member>, Vec<Member>) {
+        let members = self.guild_members(guild_id).to_vec();
+        let mut online: Vec<Member> = members
+            .iter()
+            .filter(|m| {
+                m.user
+                    .as_ref()
+                    .map(|u| self.status_of(u.id).is_online())
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        let mut offline: Vec<Member> = members
+            .iter()
+            .filter(|m| {
+                m.user
+                    .as_ref()
+                    .map(|u| !self.status_of(u.id).is_online())
+                    .unwrap_or(false)
+            })
+            .cloned()
+            .collect();
+        let sort = |v: &mut Vec<Member>| {
+            v.sort_by(|a, b| a.display_name().to_lowercase().cmp(&b.display_name().to_lowercase()));
+        };
+        sort(&mut online);
+        sort(&mut offline);
+        (online, offline)
+    }
+
+    pub fn member_display_color(
+        &self,
+        guild_id: u64,
+        member: &Member,
+    ) -> Option<egui::Color32> {
+        let roles = self.guilds.get(&guild_id)?;
+        let color = roles.role_color(&member.roles)?;
+        Some(egui::Color32::from_rgb(
+            ((color >> 16) & 0xff) as u8,
+            ((color >> 8) & 0xff) as u8,
+            (color & 0xff) as u8,
+        ))
+    }
+
+    /// Author name color in the message feed. Discord only colors usernames
+    /// by role color inside a guild; DMs and group DMs always use the plain
+    /// bright (white) username color, and guild members without a colored
+    /// role use it too.
+    pub fn message_color_for(&self, guild_id: Option<u64>, author_id: u64) -> egui::Color32 {
+        if let Some(gid) = guild_id {
+            if let (Some(g), Some(m)) = (self.guilds.get(&gid), self.members.get(&gid)) {
+                if let Some(member) = m.iter().find(|m| m.user_id() == author_id) {
+                    if let Some(col) = g.role_color(&member.roles) {
+                        return egui::Color32::from_rgb(
+                            ((col >> 16) & 0xff) as u8,
+                            ((col >> 8) & 0xff) as u8,
+                            (col & 0xff) as u8,
+                        );
+                    }
+                }
+            }
+        }
+        theme::TEXT_BRIGHT
+    }
+
+    pub fn resolve_mention_user(&self, id: u64) -> Option<String> {
+        if let Some(u) = self.find_user(id) {
+            return Some(format!("@{}", u.display_name()));
+        }
+        if let Some(name) = self.user_names.get(&id) {
+            return Some(format!("@{name}"));
+        }
+        self.presences.contains_key(&id).then(|| format!("@{id}"))
+    }
+
+    /// id → display name, for markdown mention resolution.
+    pub fn resolve_users_map(&self) -> HashMap<u64, String> {
+        let mut map = HashMap::new();
+        if let Some(me) = &self.me {
+            map.insert(me.id, format!("@{}", me.display_name()));
+        }
+        for members in self.members.values() {
+            for m in members {
+                if let Some(u) = &m.user {
+                    let name = m.nick.clone().unwrap_or_else(|| u.display_name().to_string());
+                    map.insert(u.id, format!("@{name}"));
+                }
+            }
+        }
+        // DM recipients, friends and message authors can be mentioned too
+        // (e.g. `<@id>` of a friend who shares no server with us).
+        for ch in self.channels.values() {
+            for u in &ch.recipients {
+                map.entry(u.id).or_insert_with(|| format!("@{}", u.display_name()));
+            }
+        }
+        for rel in self.relationships.values() {
+            if let Some(u) = &rel.user {
+                map.entry(u.id).or_insert_with(|| format!("@{}", u.display_name()));
+            }
+        }
+        for list in self.messages.values() {
+            for m in list {
+                map.entry(m.author.id)
+                    .or_insert_with(|| format!("@{}", m.author.display_name()));
+            }
+        }
+        map
+    }
+
+    /// id → #name, for markdown channel mention resolution.
+    pub fn resolve_channels_map(&self) -> HashMap<u64, String> {
+        self.channels
+            .iter()
+            .map(|(id, c)| (*id, format!("#{}", c.display_name())))
+            .collect()
+    }
+
+    pub fn resolve_mention_channel(&self, id: u64) -> Option<String> {
+        self.channels
+            .get(&id)
+            .map(|c| format!("#{}", c.display_name()))
+    }
+
+    /// Apply a gateway reaction event (MESSAGE_REACTION_ADD/REMOVE/…) to a
+    /// cached message's reaction list.
+    pub fn apply_reaction_event(
+        &mut self,
+        channel_id: u64,
+        message_id: u64,
+        emoji: &ReactionEmoji,
+        user_id: Option<u64>,
+        action: ReactionAction,
+    ) {
+        let Some(msg) = self
+            .messages
+            .get_mut(&channel_id)
+            .and_then(|l| l.iter_mut().find(|m| m.id == message_id))
+        else {
+            return;
+        };
+        let key = emoji.key();
+        let me_id = self.me.as_ref().map(|m| m.id);
+        match action {
+            ReactionAction::RemoveAll => msg.reactions.clear(),
+            ReactionAction::RemoveEmoji => msg.reactions.retain(|r| r.emoji.key() != key),
+            ReactionAction::Add => {
+                let mine = user_id.is_some() && user_id == me_id;
+                if let Some(r) = msg.reactions.iter_mut().find(|r| r.emoji.key() == key) {
+                    if !(mine && r.me) {
+                        r.count += 1;
+                        if mine {
+                            r.me = true;
+                        }
+                    }
+                } else {
+                    msg.reactions.push(Reaction {
+                        count: 1,
+                        me: mine,
+                        emoji: emoji.clone(),
+                    });
+                }
+            }
+            ReactionAction::Remove => {
+                let mine = user_id.is_some() && user_id == me_id;
+                if let Some(r) = msg.reactions.iter_mut().find(|r| r.emoji.key() == key) {
+                    r.count = r.count.saturating_sub(1);
+                    if mine {
+                        r.me = false;
+                    }
+                    if r.count == 0 {
+                        msg.reactions.retain(|x| x.emoji.key() != key);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Effective guild-level permissions for `user_id` (owner / Administrator
+    /// short-circuit to all bits). Channel overwrites are applied separately by
+    /// [`Self::channel_permissions`].
+    pub fn guild_permissions(&self, guild_id: u64, user_id: u64) -> u64 {
+        let Some(g) = self.guilds.get(&guild_id) else {
+            return 0;
+        };
+        if g.owner_id == Some(user_id) {
+            return u64::MAX;
+        }
+        let mut perms = 0u64;
+        let member_roles: &[u64] = self
+            .members
+            .get(&guild_id)
+            .and_then(|m| m.iter().find(|m| m.user_id() == user_id))
+            .map(|m| m.roles.as_slice())
+            .unwrap_or(&[]);
+        for r in &g.roles {
+            // The @everyone role has the same id as the guild.
+            let is_everyone = r.id == guild_id;
+            if is_everyone || member_roles.contains(&r.id) {
+                perms |= r.permissions;
+            }
+        }
+        perms
+    }
+
+    /// Effective permissions for `user_id` in `channel_id`, applying the
+    /// channel's @everyone / role / member overwrites (or the parent channel's
+    /// when `channel_id` is a thread).
+    pub fn channel_permissions(&self, guild_id: u64, channel_id: u64, user_id: u64) -> u64 {
+        let guild = self.guilds.get(&guild_id);
+        if guild.is_some_and(|g| g.owner_id == Some(user_id)) {
+            return u64::MAX;
+        }
+        let mut perms = self.guild_permissions(guild_id, user_id);
+        if perms & PERM_ADMINISTRATOR != 0 {
+            return u64::MAX;
+        }
+        let member_roles: Vec<u64> = self
+            .members
+            .get(&guild_id)
+            .and_then(|m| m.iter().find(|m| m.user_id() == user_id))
+            .map(|m| m.roles.clone())
+            .unwrap_or_default();
+        // Threads inherit the parent channel's overwrites.
+        let mut ch_id = Some(channel_id);
+        let mut hops = 0;
+        while let Some(cid) = ch_id {
+            if hops >= 3 {
+                break;
+            }
+            hops += 1;
+            let Some(ch) = self.channels.get(&cid) else {
+                break;
+            };
+            // Discord's overwrite order: @everyone first, then all matching
+            // role overwrites combined, then the member overwrite last (so a
+            // member deny overrides a role allow).
+            for ow in ch
+                .permission_overwrites
+                .iter()
+                .filter(|o| o.kind == 0 && o.id == guild_id)
+            {
+                perms &= !ow.deny;
+                perms |= ow.allow;
+            }
+            let mut allow = 0u64;
+            let mut deny = 0u64;
+            for ow in ch
+                .permission_overwrites
+                .iter()
+                .filter(|o| o.kind == 0 && o.id != guild_id && member_roles.contains(&o.id))
+            {
+                allow |= ow.allow;
+                deny |= ow.deny;
+            }
+            perms &= !deny;
+            perms |= allow;
+            if let Some(ow) = ch
+                .permission_overwrites
+                .iter()
+                .find(|o| o.kind == 1 && o.id == user_id)
+            {
+                perms &= !ow.deny;
+                perms |= ow.allow;
+            }
+            let is_thread = ch.parent_id.is_some() && matches!(ch.kind, 10 | 11 | 12);
+            ch_id = if is_thread { ch.parent_id } else { None };
+        }
+        if perms & PERM_ADMINISTRATOR != 0 {
+            u64::MAX
+        } else {
+            perms
+        }
+    }
+
+    /// Whether the signed-in user may delete `m`: their own messages (any
+    /// channel type) or, in a guild, members with MANAGE_MESSAGES (or the
+    /// guild owner / Administrator).
+    pub fn can_delete_message(&self, m: &Message) -> bool {
+        let Some(me) = self.me.as_ref() else {
+            return false;
+        };
+        if me.id == m.author.id {
+            return true;
+        }
+        let Some(gid) = self.guild_of_channel(m.channel_id) else {
+            return false;
+        };
+        self.channel_permissions(gid, m.channel_id, me.id) & PERM_MANAGE_MESSAGES != 0
+    }
+
+    /// Drop every local trace of a deleted message (feed, pins, reply draft,
+    /// mentions inbox, pending confirmation) so the UI updates at once.
+    pub fn forget_message(&mut self, channel_id: u64, message_id: u64) {
+        if let Some(list) = self.messages.get_mut(&channel_id) {
+            list.retain(|m| m.id != message_id);
+        }
+        if self.draft_replies.get(&channel_id) == Some(&message_id) {
+            self.draft_replies.remove(&channel_id);
+        }
+        if let Some(list) = self.pins.get_mut(&channel_id) {
+            list.retain(|m| m.id != message_id);
+        }
+        self.mentions_inbox
+            .retain(|e| !(e.message.channel_id == channel_id && e.message.id == message_id));
+        if self
+            .pending_delete
+            .as_ref()
+            .is_some_and(|p| p.channel_id == channel_id && p.message_id == message_id)
+        {
+            self.pending_delete = None;
+        }
+    }
+
+    /// Toggle microphone mute, matching the official user panel: unmuting
+    /// while deafened also undeafens (you cannot be unmuted while deafened).
+    pub fn toggle_self_mute(&mut self) {
+        if self.self_mute {
+            self.self_mute = false;
+            self.self_deaf = false;
+        } else {
+            self.self_mute = true;
+        }
+    }
+
+    /// Toggle headphone deafen: deafening also mutes; undeafening restores
+    /// the microphone to unmuted.
+    pub fn toggle_self_deaf(&mut self) {
+        if self.self_deaf {
+            self.self_deaf = false;
+            self.self_mute = false;
+        } else {
+            self.self_deaf = true;
+            self.self_mute = true;
+        }
+    }
+
+    pub fn push_toast(&mut self, kind: ToastKind, text: impl Into<String>) {
+        // User Settings → Notifications can silence informational toasts.
+        if self.suppress_toasts && kind != ToastKind::Error {
+            return;
+        }
+        self.toasts.push(Toast {
+            kind,
+            text: text.into(),
+            born: Instant::now(),
+        });
+        if self.toasts.len() > 6 {
+            self.toasts.remove(0);
+        }
+    }
+
+    pub fn typing_names(&self, channel_id: u64) -> Vec<String> {
+        let now = Instant::now();
+        self.typing
+            .get(&channel_id)
+            .map(|m| {
+                m.iter()
+                    .filter(|(_, t)| now.duration_since(**t).as_secs() < 9)
+                    .filter(|(uid, _)| Some(**uid) != self.me.as_ref().map(|m| m.id))
+                    .map(|(uid, _)| {
+                        self.resolve_mention_user(*uid)
+                            .unwrap_or_else(|| format!("Someone ({uid})"))
+                            .trim_start_matches('@')
+                            .to_string()
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+/// Discord groups consecutive messages by the same author within 7 minutes
+/// (and never across a day boundary).
+pub fn group_with(prev: &Message, msg: &Message) -> bool {
+    if !prev.is_normal() || !msg.is_normal() {
+        return false;
+    }
+    if prev.author.id != msg.author.id {
+        return false;
+    }
+    let a: DateTime<Local> = prev.timestamp.into();
+    let b: DateTime<Local> = msg.timestamp.into();
+    a.date_naive() == b.date_naive()
+        && (b - a).num_minutes() < 7
+        && msg.kind == 0
+        && prev.kind == 0
+}
+
+/// Compare a reaction's emoji key against a picker/gateway key. Unicode
+/// variation selectors (U+FE0F) are insignificant for unicode reactions
+/// (`❤` and `❤️` are the same reaction), while custom emoji (`name:id`) must
+/// match exactly.
+pub fn reaction_key_matches(emoji: &ReactionEmoji, key: &str) -> bool {
+    let existing = emoji.key();
+    if existing == key {
+        return true;
+    }
+    if emoji.id.is_some() || key.contains(':') {
+        return false;
+    }
+    let strip = |s: &str| {
+        s.chars()
+            .filter(|&c| c != '\u{FE0F}')
+            .collect::<String>()
+    };
+    strip(&existing) == strip(key)
+}
+
+/// Same calendar day (local time) for date-divider rendering.
+pub fn same_local_day(a: &Message, b: &Message) -> bool {
+    let a: DateTime<Local> = a.timestamp.into();
+    let b: DateTime<Local> = b.timestamp.into();
+    a.date_naive() == b.date_naive()
+}
+
+pub fn spoiler_key(message_id: u64, index: usize) -> u64 {
+    message_id ^ ((index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15))
+}
+
+pub fn qr_event_into_login(ui: &mut LoginUi, ev: &QrEvent) {
+    match ev {
+        QrEvent::Waiting(url) => {
+            ui.step = LoginStep::Qr;
+            ui.qr_url = Some(url.clone());
+            ui.qr_status = None;
+            ui.qr_failed = false;
+        }
+        QrEvent::Scanned { user } => {
+            ui.qr_status = Some(format!("Scan successful — confirm on {user}'s phone"));
+        }
+        QrEvent::Confirmed => {
+            ui.qr_status = Some("Confirmed! Signing in…".into());
+        }
+        QrEvent::Failed(e) => {
+            ui.qr_failed = true;
+            ui.qr_status = Some(format!("QR login failed: {e}"));
+        }
+        QrEvent::Cancelled => {
+            ui.qr_status = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn member_role_sections_group_by_highest_hoisted_role() {
+        use aether_models::Role;
+        let mut s = Store::default();
+        let mut g = Guild { id: 1, name: "g".into(), ..Default::default() };
+        g.roles = vec![
+            Role { id: 10, name: "Mod".into(), color: None, position: 3, hoist: true, permissions: 0 },
+            Role { id: 11, name: "Helper".into(), color: None, position: 2, hoist: false, permissions: 0 },
+            Role { id: 12, name: "Dev".into(), color: None, position: 1, hoist: true, permissions: 0 },
+        ];
+        s.guilds.insert(1, g);
+        let mk = |id: u64, name: &str, roles: Vec<u64>| Member {
+            user: Some(User { id, username: name.into(), ..Default::default() }),
+            roles,
+            ..Default::default()
+        };
+        s.members.insert(
+            1,
+            vec![
+                mk(1, "alice", vec![10, 11, 12]),
+                mk(2, "bob", vec![11]),
+                mk(3, "carol", vec![12]),
+                mk(4, "dave", vec![10]),
+            ],
+        );
+        for uid in 1..=4u64 {
+            s.presences.insert(
+                uid,
+                Presence { status: PresenceStatus::Online, ..Default::default() },
+            );
+        }
+        let sections = s.member_role_sections(1);
+        let titles: Vec<&str> = sections.iter().map(|(t, _, _)| t.as_str()).collect();
+        // Mod (pos 3) before Dev (pos 1); bob only has a non-hoisted role -> ONLINE.
+        assert_eq!(titles, vec!["Mod", "Dev", "ONLINE"]);
+        assert_eq!(
+            sections[0].1.iter().map(|m| m.display_name()).collect::<Vec<_>>(),
+            vec!["alice", "dave"]
+        );
+        assert_eq!(
+            sections[1].1.iter().map(|m| m.display_name()).collect::<Vec<_>>(),
+            vec!["carol"]
+        );
+        assert_eq!(
+            sections[2].1.iter().map(|m| m.display_name()).collect::<Vec<_>>(),
+            vec!["bob"]
+        );
+    }
+
+    #[test]
+    fn find_user_resolves_dm_recipients_and_authors() {
+        let mut s = Store::default();
+        let alice = User {
+            id: 7,
+            username: "alice".into(),
+            ..Default::default()
+        };
+        let dm = Channel {
+            id: 70,
+            kind: 1,
+            recipients: vec![alice],
+            ..Default::default()
+        };
+        s.channels.insert(70, dm);
+        // Not in any guild member list, yet resolvable for the profile popout.
+        assert_eq!(
+            s.find_user(7).map(|u| u.username),
+            Some("alice".to_string())
+        );
+        let bob = User {
+            id: 8,
+            username: "bob".into(),
+            ..Default::default()
+        };
+        s.messages.entry(70).or_default().push(Message {
+            id: 1,
+            channel_id: 70,
+            author: bob,
+            ..Default::default()
+        });
+        assert_eq!(s.find_user(8).map(|u| u.username), Some("bob".to_string()));
+        assert!(s.find_user(9).is_none());
+    }
+
+    #[test]
+    fn sidebar_groups_nests_children_in_position_order() {
+        let mut s = Store::default();
+        let ch = |id: u64, kind: u8, name: &str, parent: Option<u64>, position: i32| Channel {
+            id,
+            guild_id: Some(1),
+            kind,
+            name: name.into(),
+            parent_id: parent,
+            position,
+            ..Default::default()
+        };
+        for c in [
+            ch(10, 4, "talk", None, 0),
+            ch(11, 0, "b", Some(10), 1),
+            ch(12, 0, "a", Some(10), 0),
+            ch(13, 0, "loose", None, 0),
+        ] {
+            s.channels.insert(c.id, c);
+        }
+        s.guild_channels.insert(1, vec![12, 11, 10, 13]);
+
+        let groups = s.sidebar_groups(1);
+        assert_eq!(groups.len(), 2);
+        assert!(groups[0].category.is_none());
+        assert_eq!(
+            groups[0].channels.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![13]
+        );
+        assert_eq!(groups[1].category.as_ref().unwrap().id, 10);
+        assert_eq!(
+            groups[1].channels.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![12, 11]
+        );
+    }
+
+    #[test]
+    fn threads_and_mentions_helpers() {
+        let mut s = Store::default();
+        s.me = Some(User {
+            id: 1,
+            username: "me".into(),
+            ..Default::default()
+        });
+        let mk = |id: u64, parent: u64, archived: bool, last: u64| Channel {
+            id,
+            guild_id: Some(9),
+            kind: 11,
+            name: format!("t{id}"),
+            parent_id: Some(parent),
+            last_message_id: Some(last),
+            thread_metadata: Some(aether_models::ThreadMetadata {
+                archived,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        s.upsert_thread(mk(20, 10, false, 100));
+        s.upsert_thread(mk(21, 10, false, 200));
+        s.upsert_thread(mk(22, 10, true, 300));
+        s.upsert_thread(mk(23, 11, false, 400));
+        // Sidebar: active threads of #10, most recent activity first.
+        assert_eq!(s.threads_of(10), vec![21, 20]);
+        assert_eq!(s.threads_of(11), vec![23]);
+        // Panel: active + archived of #10.
+        let all: Vec<u64> = s.all_threads_of(10).iter().map(|t| t.id).collect();
+        assert_eq!(all, vec![22, 21, 20]);
+        assert_eq!(s.thread_parent(21), Some(10));
+        assert!(s.channels.contains_key(&21));
+        s.remove_thread(21);
+        assert!(!s.threads.contains_key(&21));
+        assert!(!s.channels.contains_key(&21));
+        assert_eq!(s.threads_of(10), vec![20]);
+
+        // Mentions: <@1> in content, mention_everyone, @everyone text.
+        let mut m = Message {
+            id: 5,
+            channel_id: 50,
+            author: User {
+                id: 2,
+                username: "bob".into(),
+                ..Default::default()
+            },
+            content: "hey <@1> look".into(),
+            ..Default::default()
+        };
+        assert!(s.message_mentions_me(&m));
+        s.record_mention(Some(9), &m);
+        m.content = "nothing here".into();
+        assert!(!s.message_mentions_me(&m));
+        m.mention_everyone = true;
+        assert!(s.message_mentions_me(&m));
+        // Your own message never counts as a mention of you.
+        m.author.id = 1;
+        assert!(!s.message_mentions_me(&m));
+        assert_eq!(s.mentions_inbox.len(), 1);
+        assert_eq!(s.mentions_inbox[0].message.id, 5);
+    }
+
+    #[test]
+    fn dm_list_puts_most_recent_conversations_first() {
+        let mut s = Store::default();
+        let dm = |id: u64, last: Option<u64>| Channel {
+            id,
+            kind: 1,
+            last_message_id: last,
+            ..Default::default()
+        };
+        // READY order is not trusted: DMs are sorted by recency.
+        s.dms = vec![10, 20, 30, 40];
+        s.channels.insert(10, dm(10, Some(100)));
+        s.channels.insert(20, dm(20, Some(400)));
+        s.channels.insert(30, dm(30, Some(300)));
+        s.channels.insert(40, dm(40, None)); // empty DM -> sorted by id (creation)
+        let ids = |s: &Store| s.dm_list().iter().map(|c| c.id).collect::<Vec<_>>();
+        assert_eq!(ids(&s), vec![20, 30, 10, 40]);
+        // A freshly arrived message in DM 10 bumps it to the top.
+        s.set_last_message(10, 500);
+        assert_eq!(ids(&s), vec![10, 20, 30, 40]);
+        // An even newer message in an empty DM moves that one up.
+        s.set_last_message(40, 600);
+        assert_eq!(ids(&s), vec![40, 10, 20, 30]);
+        // Older ids never override a newer last_message_id.
+        s.set_last_message(20, 50);
+        assert_eq!(s.channels[&20].last_message_id, Some(400));
+        // No last_message_id on the channel: newest cached message counts.
+        s.channels.insert(30, dm(30, None));
+        s.messages.insert(
+            30,
+            vec![
+                Message {
+                    id: 900,
+                    channel_id: 30,
+                    ..Default::default()
+                },
+                Message {
+                    id: 950,
+                    channel_id: 30,
+                    ..Default::default()
+                },
+            ],
+        );
+        assert_eq!(ids(&s), vec![30, 40, 10, 20]);
+    }
+
+    #[test]
+    fn indicator_of_maps_streaming_invisible_and_statuses() {
+        use crate::textures::StatusIcon;
+        let mut s = Store::default();
+        s.me = Some(User {
+            id: 1,
+            username: "me".into(),
+            ..Default::default()
+        });
+        s.presences.insert(
+            1,
+            Presence {
+                status: PresenceStatus::Online,
+                ..Default::default()
+            },
+        );
+        s.my_status = PresenceStatus::Dnd;
+        assert_eq!(s.indicator_of(1), StatusIcon::Dnd);
+        // Invisible shows the offline ring on our own avatar.
+        s.my_status = PresenceStatus::Invisible;
+        assert_eq!(s.indicator_of(1), StatusIcon::Offline);
+        // Other users: online + a type-1 streaming activity => purple glyph.
+        s.presences.insert(
+            2,
+            Presence {
+                status: PresenceStatus::Online,
+                activities: vec![Activity {
+                    kind: 1,
+                    name: "Twitch".into(),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.indicator_of(2), StatusIcon::Streaming);
+        s.presences.insert(
+            2,
+            Presence {
+                status: PresenceStatus::Idle,
+                ..Default::default()
+            },
+        );
+        assert_eq!(s.indicator_of(2), StatusIcon::Idle);
+        assert_eq!(s.indicator_of(3), StatusIcon::Offline);
+    }
+
+    #[test]
+    fn consecutive_messages_group_within_seven_minutes() {
+        use chrono::{TimeZone, Utc};
+        let t = |mins: u32| Utc.with_ymd_and_hms(2026, 12, 21, 12, mins, 0).unwrap();
+        let mk = |id: u64, author: u64, mins: u32| Message {
+            id,
+            author: User { id: author, ..Default::default() },
+            timestamp: t(mins),
+            ..Default::default()
+        };
+        let a = mk(1, 7, 0);
+        let b = mk(2, 7, 6);
+        let c = mk(3, 7, 14);
+        let other = mk(4, 8, 15);
+        assert!(group_with(&a, &b));
+        assert!(!group_with(&a, &c)); // > 7 minutes apart
+        assert!(!group_with(&b, &other)); // different author
+        assert!(same_local_day(&a, &c));
+    }
+
+    #[test]
+    fn delete_permissions_cover_own_manage_admin_owner_overwrites_and_threads() {
+        use aether_models::{PermissionOverwrite, Role};
+        let mut s = Store::default();
+        s.me = Some(User {
+            id: 10,
+            username: "me".into(),
+            ..Default::default()
+        });
+        let g = Guild {
+            id: 1,
+            name: "g".into(),
+            owner_id: Some(99),
+            roles: vec![
+                Role { id: 1, name: "@everyone".into(), ..Default::default() },
+                Role { id: 20, name: "Mod".into(), permissions: PERM_MANAGE_MESSAGES, ..Default::default() },
+                Role { id: 21, name: "Admin".into(), permissions: PERM_ADMINISTRATOR, ..Default::default() },
+                Role { id: 22, name: "Helper".into(), permissions: 0, ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        s.guilds.insert(1, g);
+        let mk_member = |id: u64, roles: Vec<u64>| Member {
+            user: Some(User { id, ..Default::default() }),
+            roles,
+            ..Default::default()
+        };
+        s.members.insert(
+            1,
+            vec![
+                mk_member(10, vec![]),
+                mk_member(11, vec![20]),
+                mk_member(12, vec![21]),
+                mk_member(99, vec![]),
+            ],
+        );
+        let ch = Channel {
+            id: 100,
+            guild_id: Some(1),
+            kind: 0,
+            ..Default::default()
+        };
+        s.channels.insert(100, ch.clone());
+        let own = |cid: u64| Message {
+            id: 6,
+            channel_id: cid,
+            author: User { id: 10, ..Default::default() },
+            ..Default::default()
+        };
+        let other = |cid: u64| Message {
+            id: 5,
+            channel_id: cid,
+            author: User { id: 77, ..Default::default() },
+            ..Default::default()
+        };
+
+        // Plain member: only their own message.
+        assert!(s.can_delete_message(&own(100)));
+        assert!(!s.can_delete_message(&other(100)));
+
+        // MANAGE_MESSAGES role, Administrator role, and guild owner.
+        for uid in [11u64, 12, 99] {
+            s.me = Some(User { id: uid, ..Default::default() });
+            assert!(s.can_delete_message(&other(100)), "user {uid} should moderate");
+        }
+
+        // Member overwrite allow grants MANAGE_MESSAGES to user 10; a channel
+        // deny on their role strips it again.
+        s.me = Some(User { id: 10, ..Default::default() });
+        let mut granted = ch.clone();
+        granted.permission_overwrites.push(PermissionOverwrite {
+            kind: 1,
+            id: 10,
+            allow: PERM_MANAGE_MESSAGES,
+            deny: 0,
+        });
+        s.channels.insert(100, granted.clone());
+        assert!(s.can_delete_message(&other(100)));
+
+        // A member-level deny overrides a role-level (or base) allow.
+        let mut member_denied = ch.clone();
+        member_denied.permission_overwrites.push(PermissionOverwrite {
+            kind: 0,
+            id: 20,
+            allow: PERM_MANAGE_MESSAGES,
+            deny: 0,
+        });
+        member_denied.permission_overwrites.push(PermissionOverwrite {
+            kind: 1,
+            id: 10,
+            allow: 0,
+            deny: PERM_MANAGE_MESSAGES,
+        });
+        s.channels.insert(100, member_denied);
+        assert!(!s.can_delete_message(&other(100)));
+        s.channels.insert(100, granted);
+
+        // Threads inherit the parent channel's overwrites (no own overwrites).
+        let thread = Channel {
+            id: 101,
+            guild_id: Some(1),
+            kind: 11,
+            parent_id: Some(100),
+            ..Default::default()
+        };
+        s.channels.insert(101, thread);
+        assert!(s.can_delete_message(&other(101)));
+
+        // Restore plain channel, then deny MANAGE_MESSAGES to the Mod role at
+        // channel level: even the guild-level role bit is neutralised.
+        let mut denied = ch.clone();
+        denied.permission_overwrites.push(PermissionOverwrite {
+            kind: 0,
+            id: 20,
+            allow: 0,
+            deny: PERM_MANAGE_MESSAGES,
+        });
+        s.channels.insert(100, denied);
+        s.channels.insert(
+            101,
+            Channel {
+                id: 101,
+                guild_id: Some(1),
+                kind: 11,
+                parent_id: Some(100),
+                ..Default::default()
+            },
+        );
+        s.me = Some(User { id: 11, ..Default::default() });
+        assert!(!s.can_delete_message(&other(100)));
+        assert!(!s.can_delete_message(&other(101)));
+        // Their own message is still deletable.
+        assert!(s.can_delete_message(&Message {
+            id: 7,
+            channel_id: 100,
+            author: User { id: 11, ..Default::default() },
+            ..Default::default()
+        }));
+
+        // DMs: only our own messages (no guild permissions apply).
+        let dm = Channel {
+            id: 200,
+            kind: 1,
+            ..Default::default()
+        };
+        s.channels.insert(200, dm);
+        s.me = Some(User { id: 10, ..Default::default() });
+        assert!(!s.can_delete_message(&other(200)));
+        assert!(s.can_delete_message(&own(200)));
+    }
+
+    #[test]
+    fn reaction_events_track_our_own_toggle_and_custom_emoji() {
+        let mut s = Store::default();
+        s.me = Some(User { id: 10, username: "me".into(), ..Default::default() });
+        s.messages.insert(
+            5,
+            vec![Message {
+                id: 77,
+                channel_id: 5,
+                ..Default::default()
+            }],
+        );
+        let custom = ReactionEmoji {
+            id: Some(42),
+            name: Some("party".into()),
+            animated: false,
+        };
+        let react = |s: &mut Store, user: u64, action| {
+            s.apply_reaction_event(5, 77, &custom, Some(user), action);
+        };
+        react(&mut s, 10, ReactionAction::Add);
+        {
+            let r = &s.messages[&5][0].reactions[0];
+            assert_eq!(r.emoji.key(), "party:42");
+            assert_eq!(r.count, 1);
+            assert!(r.me);
+        }
+        // Duplicate own ADD (e.g. REST + gateway races) is idempotent.
+        react(&mut s, 10, ReactionAction::Add);
+        assert_eq!(s.messages[&5][0].reactions[0].count, 1);
+        react(&mut s, 33, ReactionAction::Add);
+        assert_eq!(s.messages[&5][0].reactions[0].count, 2);
+        // Removing someone else's reaction keeps ours flagged.
+        react(&mut s, 33, ReactionAction::Remove);
+        let r = &s.messages[&5][0].reactions[0];
+        assert_eq!(r.count, 1);
+        assert!(r.me);
+        // Removing ours clears the flag; count 0 drops the pill.
+        react(&mut s, 10, ReactionAction::Remove);
+        assert!(s.messages[&5][0].reactions.is_empty());
+        // Variation selectors don't distinguish unicode reactions, but custom
+        // emoji must match their exact `name:id` key.
+        let heart = ReactionEmoji {
+            id: None,
+            name: Some("❤".into()),
+            animated: false,
+        };
+        assert!(reaction_key_matches(&heart, "❤️"));
+        assert!(!reaction_key_matches(&custom, "party:43"));
+        assert!(reaction_key_matches(&custom, "party:42"));
+    }
+
+    #[test]
+    fn pending_delete_preview_uses_sticker_or_attachment_fallback() {
+        let mut m = Message {
+            id: 1,
+            channel_id: 2,
+            content: "hello\nworld".into(),
+            author: User {
+                id: 3,
+                username: "alice".into(),
+                global_name: Some("Alice".into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let p = PendingDelete::for_message(&m, false);
+        assert_eq!(p.preview, "hello world");
+        assert_eq!(p.author_name, "Alice");
+        assert!(!p.own);
+        m.content.clear();
+        m.attachments.push(aether_models::Attachment {
+            filename: "cat.png".into(),
+            ..Default::default()
+        });
+        assert_eq!(PendingDelete::for_message(&m, true).preview, "[Attachment] cat.png");
+    }
+
+    #[test]
+    fn dm_names_are_white_and_guild_names_use_role_or_default_color() {
+        use aether_models::Role;
+        let mut s = Store::default();
+        let g = Guild {
+            id: 1,
+            name: "g".into(),
+            roles: vec![
+                Role { id: 1, name: "@everyone".into(), ..Default::default() },
+                Role { id: 2, name: "Red".into(), color: Some(0xf23f43), ..Default::default() },
+            ],
+            ..Default::default()
+        };
+        s.guilds.insert(1, g);
+        s.members.insert(
+            1,
+            vec![
+                Member {
+                    user: Some(User { id: 10, ..Default::default() }),
+                    roles: vec![2],
+                    ..Default::default()
+                },
+                Member {
+                    user: Some(User { id: 11, ..Default::default() }),
+                    roles: vec![],
+                    ..Default::default()
+                },
+            ],
+        );
+        // DMs / group DMs: always plain bright white.
+        assert_eq!(s.message_color_for(None, 10), theme::TEXT_BRIGHT);
+        assert_eq!(s.message_color_for(None, 11), theme::TEXT_BRIGHT);
+        // Guild: role color when present, default white otherwise.
+        assert_eq!(s.message_color_for(Some(1), 10), egui::Color32::from_rgb(0xf2, 0x3f, 0x43));
+        assert_eq!(s.message_color_for(Some(1), 11), theme::TEXT_BRIGHT);
+    }
+
+    #[test]
+    fn user_panel_mute_and_deafen_follow_official_toggle_rules() {
+        let mut s = Store::default();
+        assert!(!s.self_mute && !s.self_deaf);
+        // Mute on/off alone.
+        s.toggle_self_mute();
+        assert!(s.self_mute && !s.self_deaf);
+        s.toggle_self_mute();
+        assert!(!s.self_mute && !s.self_deaf);
+        // Deafen implies mute; undeafen restores the mic.
+        s.toggle_self_deaf();
+        assert!(s.self_deaf && s.self_mute);
+        s.toggle_self_deaf();
+        assert!(!s.self_deaf && !s.self_mute);
+        // Clicking the mic while deafened undeafens as well as unmutes.
+        s.toggle_self_deaf();
+        assert!(s.self_mute && s.self_deaf);
+        s.toggle_self_mute();
+        assert!(!s.self_mute && !s.self_deaf);
+        // Muting while undeafened never changes deafen.
+        s.toggle_self_mute();
+        s.toggle_self_mute();
+        assert!(!s.self_mute && !s.self_deaf);
+    }
+
+    #[test]
+    fn forget_message_cleans_feed_pins_reply_mentions_and_pending_dialog() {
+        let mut s = Store::default();
+        let m = Message {
+            id: 9,
+            channel_id: 4,
+            author: User { id: 5, username: "a".into(), ..Default::default() },
+            content: "hi".into(),
+            ..Default::default()
+        };
+        let keep = Message { id: 10, channel_id: 4, ..Default::default() };
+        s.messages.insert(4, vec![m.clone(), keep.clone()]);
+        s.pins.insert(4, vec![m.clone(), keep.clone()]);
+        s.draft_replies.insert(4, 9);
+        s.mentions_inbox.push(MentionEntry { guild_id: None, message: m.clone() });
+        s.pending_delete = Some(PendingDelete::for_message(&m, false));
+        s.forget_message(4, 9);
+        assert_eq!(s.messages[&4].len(), 1);
+        assert_eq!(s.messages[&4][0].id, 10);
+        assert_eq!(s.pins[&4].len(), 1);
+        assert_eq!(s.pins[&4][0].id, 10);
+        assert!(!s.draft_replies.contains_key(&4));
+        assert!(s.mentions_inbox.is_empty());
+        assert!(s.pending_delete.is_none());
+        // Deleting a different id leaves the pending dialog alone.
+        s.pending_delete = Some(PendingDelete::for_message(&keep, false));
+        s.forget_message(4, 999);
+        assert_eq!(s.messages[&4].len(), 1);
+        assert!(s.pending_delete.is_some());
+        // Deleting the message the dialog is for clears it too.
+        s.forget_message(4, 10);
+        assert!(s.messages[&4].is_empty());
+        assert!(s.pending_delete.is_none());
+    }
+}

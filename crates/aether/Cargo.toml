@@ -1,0 +1,20 @@
+[package]
+name = "aether"
+version.workspace = true
+edition.workspace = true
+description = "Aether — a native desktop chat client with a Discord-style dark UI"
+
+[[bin]]
+name = "aether"
+path = "src/main.rs"
+
+[dependencies]
+aether-net = { workspace = true }
+aether-ui = { workspace = true }
+aether-auth = { workspace = true }
+image = { workspace = true }
+eframe = { workspace = true }
+flume = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }

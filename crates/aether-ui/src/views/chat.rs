@@ -1,0 +1,2558 @@
+//! Main chat area: 48px channel header, virtualized message feed with
+//! author grouping / date dividers / markdown, typing indicator, and the
+//! rounded composer with attach / GIF / emoji buttons.
+
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Vec2};
+use std::collections::HashMap;
+
+use crate::app::AetherApp;
+use crate::icons::{draw, Icon};
+use crate::markdown;
+use crate::store::{group_with, same_local_day, Popout};
+use crate::theme;
+use crate::textures::{avatar, group_avatar};
+use aether_models::{Message, Reaction};
+use chrono::{DateTime, Local};
+
+pub const HEADER_H: f32 = 48.0;
+/// Composer block: 2px gap above the 44px input box + 10px below it.
+pub const COMPOSER_H: f32 = 56.0;
+const MAX_RENDERED: usize = 160;
+
+/// Chat body only (message feed + typing row + composer). The 48px channel
+/// header is painted by [`header`] across the full width of the main column,
+/// above both the chat and the member list, matching Discord's layout.
+pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
+    ui.vertical(|ui| {
+        // Reserve room for the typing hint + composer so the message list's
+        // scroll area cannot push them off the bottom of the panel.
+        let reply_extra = if app
+            .store
+            .selected_channel
+            .map(|cid| app.store.draft_replies.contains_key(&cid))
+            .unwrap_or(false)
+        {
+            24.0
+        } else {
+            0.0
+        };
+        let reserved = 24.0 + COMPOSER_H + reply_extra;
+        let available = ui.available_height();
+        let messages_max = (available - reserved).max(80.0);
+        messages(app, ui, messages_max);
+        typing_row(app, ui);
+        composer(app, ui);
+    });
+    if app.store.pins_open {
+        pinned_panel(app, ui);
+    } else if app.store.threads_open {
+        threads_panel(app, ui);
+    } else if app.store.inbox_open {
+        inbox_panel(app, ui);
+    }
+}
+
+// ── Header ──────────────────────────────────────────────────────────────────
+
+/// 48px channel header. Spans the full width of the main column (chat +
+/// member list / DM profile panel); the right column starts below it.
+/// Guild channels show `# name | topic` + server tools; DMs show the
+/// recipient's avatar, name and activity + call/video/pin/add/profile tools;
+/// the search box filters the open channel's messages.
+pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
+    let cy = rect.center().y;
+    ui.painter().rect_filled(rect, 0.0, theme::CHAT_BG);
+    theme::hdivider(ui.painter(), rect.bottom() - 0.5, rect.left(), rect.right(), theme::c(0x26272b));
+
+    let channel_id = app.store.selected_channel;
+    let channel = channel_id.and_then(|id| app.store.channels.get(&id).cloned());
+    let is_dm = channel.as_ref().map(|c| c.is_dm()).unwrap_or(false);
+    let is_group_dm = channel.as_ref().map(|c| c.is_group_dm()).unwrap_or(false);
+    // One-to-one DM identity (group DMs render the group name + composite PFP).
+    let recipient = if is_dm && !is_group_dm {
+        channel.as_ref().and_then(|c| {
+            let first = c.recipients.first().cloned()?;
+            if Some(first.id) == app.store.me.as_ref().map(|m| m.id) {
+                c.recipients.get(1).cloned().or(Some(first))
+            } else {
+                Some(first)
+            }
+        })
+    } else {
+        None
+    };
+
+    // ── Right-side search box ───────────────────────────────────────────
+    let search_w = 144.0;
+    let search_rect = Rect::from_min_size(
+        Pos2::new(rect.right() - 16.0 - search_w, cy - 12.0),
+        Vec2::new(search_w, 24.0),
+    );
+    theme::round_rect(ui.painter(), search_rect, 4.0, theme::INPUT_BG);
+    let search_resp = ui.put(
+        search_rect.shrink2(Vec2::new(8.0, 2.0)),
+        egui::TextEdit::singleline(&mut app.store.search_query)
+            .id(Id::new("header-search"))
+            .hint_text(egui::RichText::new("Search").color(theme::TEXT_FAINT))
+            .font(egui::FontId::proportional(13.0))
+            .text_color(theme::TEXT_BRIGHT)
+            .frame(false),
+    );
+    if search_resp.has_focus() {
+        ui.painter().rect_stroke(
+            search_rect,
+            4.0,
+            egui::Stroke::new(1.0, theme::BLURPLE),
+            egui::StrokeKind::Inside,
+        );
+        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            app.store.search_query.clear();
+            search_resp.surrender_focus();
+        }
+    } else if !app.store.search_query.is_empty() {
+        ui.painter().rect_stroke(
+            search_rect,
+            4.0,
+            egui::Stroke::new(1.0, theme::c(0x4e5058)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let search_focused = search_resp.has_focus();
+    app.search_focused = search_focused;
+
+    // ── Toolbar icons (laid out right-to-left before the search box) ────
+    let tools: Vec<(Icon, &'static str)> = if let Some(ch) = channel.as_ref() {
+        if ch.is_dm() {
+            vec![
+                (Icon::Phone, "Start Voice Call"),
+                (Icon::Video, "Start Video Call"),
+                (Icon::Pin, "Pinned Messages"),
+                (Icon::AddUser, "Add Friends to DM"),
+                (Icon::Users, "Show Profile"),
+            ]
+        } else {
+            vec![
+                (Icon::Threads, "Threads"),
+                (Icon::Bell, "Notification Settings"),
+                (Icon::Pin, "Pinned Messages"),
+                (Icon::Users, "Toggle Member List"),
+                (Icon::Inbox, "Inbox"),
+                (Icon::Help, "Help"),
+            ]
+        }
+    } else {
+        vec![(Icon::Inbox, "Inbox"), (Icon::Help, "Help")]
+    };
+    let mut x = search_rect.left() - 12.0;
+    let mut tools_left = x;
+    for (i, (icon, tip)) in tools.iter().enumerate().rev() {
+        let r = Rect::from_center_size(Pos2::new(x - 14.0, cy), Vec2::splat(28.0));
+        x -= 34.0;
+        tools_left = r.left();
+        let resp = ui.interact(r, Id::new("tool").with(i), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let active = (*icon == Icon::Users && channel.as_ref().map(|c| c.is_dm()).unwrap_or(false)
+            && app.store.dm_profile_visible)
+            || (*icon == Icon::Users && !is_dm && !channel.is_none() && app.store.members_visible)
+            || (*icon == Icon::Pin && app.store.pins_open)
+            || (*icon == Icon::Threads && app.store.threads_open)
+            || (*icon == Icon::Inbox && app.store.inbox_open);
+        let fg = if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED };
+        if resp.hovered() {
+            theme::round_rect(ui.painter(), r, 4.0, theme::c(0x3a3c42));
+        }
+        draw(ui.painter(), *icon, r.shrink(5.0), fg, 2.0);
+        let resp = resp.on_hover_text(*tip);
+        if resp.clicked() {
+            match *icon {
+                Icon::Users => {
+                    if is_dm {
+                        app.store.dm_profile_visible = !app.store.dm_profile_visible;
+                    } else if channel.is_some() {
+                        app.store.members_visible = !app.store.members_visible;
+                    }
+                }
+                Icon::Pin => {
+                    app.store.pins_open = !app.store.pins_open;
+                    if app.store.pins_open {
+                        app.store.threads_open = false;
+                        app.store.inbox_open = false;
+                        if let Some(cid) = channel_id {
+                            if !app.store.pins.contains_key(&cid) {
+                                app.command(aether_net::Command::LoadPins { channel_id: cid });
+                            }
+                        }
+                    }
+                }
+                Icon::Bell => {
+                    app.store.settings_open = true;
+                    app.store.settings_tab = "Notifications".into();
+                    app.store.popout = None;
+                }
+                Icon::Help => {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://support.discord.com/hc/en-us",
+                    ));
+                }
+                Icon::Inbox => {
+                    let open = !app.store.inbox_open;
+                    app.store.inbox_open = open;
+                    if open {
+                        app.store.pins_open = false;
+                        app.store.threads_open = false;
+                    }
+                }
+                Icon::Threads => {
+                    // Threads side panel: lists the active and archived
+                    // threads of the current channel (or the parent channel
+                    // when we're already inside a thread).
+                    let open = !app.store.threads_open;
+                    app.store.threads_open = open;
+                    if open {
+                        app.store.pins_open = false;
+                        app.store.inbox_open = false;
+                        let parent = channel.as_ref().and_then(|c| {
+                            if c.is_thread() {
+                                c.parent_id
+                            } else if c.is_text() {
+                                Some(c.id)
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(pid) = parent {
+                            if !app.store.demo && !app.store.archived_loaded.contains(&pid) {
+                                app.command(aether_net::Command::LoadArchivedThreads { channel_id: pid });
+                            }
+                        }
+                    }
+                }
+                Icon::Phone | Icon::Video => {
+                    app.store.push_toast(
+                        aether_net::ToastKind::Info,
+                        "Voice & video calls aren't available in this build",
+                    );
+                }
+                Icon::AddUser => {
+                    app.store.push_toast(
+                        aether_net::ToastKind::Info,
+                        "Adding people to DMs isn't available in this build",
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // ── Left side: channel or DM identity ───────────────────────────────
+    let content_right = (tools_left - 10.0).max(rect.left() + 120.0);
+    if let Some(ch) = channel.as_ref() {
+        if ch.is_dm() {
+            let mut right_edge = rect.left() + 60.0;
+            if ch.is_group_dm() {
+                // Group DM header: group icon (custom or recipients collage),
+                // group name (custom name or recipient names) and "N Members".
+                let av = Rect::from_center_size(
+                    Pos2::new(rect.left() + 26.0, cy),
+                    Vec2::splat(28.0),
+                );
+                group_avatar(ui.painter(), av, &app.textures, ch, theme::CHAT_BG, None);
+                let name_x = rect.left() + 48.0;
+                let max_w = (content_right - name_x).max(40.0);
+                let name_rect = theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(name_x, cy - 8.5),
+                    Align2::LEFT_CENTER,
+                    &ch.display_name(),
+                    15.5,
+                    theme::TEXT_BRIGHT,
+                    max_w,
+                );
+                let me_id = app.store.me.as_ref().map(|m| m.id);
+                let n = ch.dm_member_count(me_id);
+                let sub = format!("{n} Member{}", if n == 1 { "" } else { "s" });
+                theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(name_x, cy + 9.0),
+                    Align2::LEFT_CENTER,
+                    &sub,
+                    11.5,
+                    theme::TEXT_MUTED,
+                    max_w,
+                );
+                right_edge = name_rect.right();
+                let _ = right_edge;
+                let hit = Rect::from_min_max(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 4.0),
+                    Pos2::new((name_rect.right() + 10.0).min(content_right), rect.bottom() - 4.0),
+                );
+                let resp = ui.interact(hit, Id::new("group-dm-header"), Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.hovered() {
+                    theme::round_rect(ui.painter(), hit, 4.0, theme::rgba(0xffffff, 10));
+                }
+                let resp = resp.on_hover_text("View Group");
+                if resp.clicked() {
+                    app.store.dm_profile_visible = !app.store.dm_profile_visible;
+                }
+            } else if let Some(user) = recipient.clone() {
+                let av = Rect::from_center_size(Pos2::new(rect.left() + 28.0, cy), Vec2::splat(24.0));
+                avatar(
+                    ui.painter(),
+                    av,
+                    &app.textures,
+                    &user,
+                    Some(app.store.indicator_of(user.id)),
+                    theme::CHAT_BG,
+                );
+                let name_x = rect.left() + 48.0;
+                let max_w = (content_right - name_x).max(40.0);
+                // Two-line DM header: name above, activity / status below.
+                let name_rect = theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(name_x, cy - 8.5),
+                    Align2::LEFT_CENTER,
+                    user.display_name(),
+                    15.5,
+                    theme::TEXT_BRIGHT,
+                    max_w,
+                );
+                let sub = app.store.activity_of(user.id).unwrap_or_else(|| {
+                    match app.store.status_of(user.id) {
+                        aether_models::PresenceStatus::Online => "Online".to_string(),
+                        aether_models::PresenceStatus::Idle => "Idle".to_string(),
+                        aether_models::PresenceStatus::Dnd => "Do Not Disturb".to_string(),
+                        aether_models::PresenceStatus::Invisible => "Invisible".to_string(),
+                        aether_models::PresenceStatus::Offline => "Offline".to_string(),
+                    }
+                });
+                theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(name_x, cy + 9.0),
+                    Align2::LEFT_CENTER,
+                    &sub,
+                    11.5,
+                    theme::TEXT_MUTED,
+                    max_w,
+                );
+                right_edge = name_rect.right();
+                let _ = right_edge;
+                // Clicking the recipient opens their profile popout.
+                let hit = Rect::from_min_max(
+                    Pos2::new(rect.left() + 8.0, rect.top() + 4.0),
+                    Pos2::new((name_rect.right() + 10.0).min(content_right), rect.bottom() - 4.0),
+                );
+                let resp = ui.interact(hit, Id::new("dm-header-profile"), Sense::click());
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.hovered() {
+                    theme::round_rect(ui.painter(), hit, 4.0, theme::rgba(0xffffff, 10));
+                }
+                let resp = resp.on_hover_text("View Profile");
+                if resp.clicked() {
+                    app.store.popout = Some(Popout::Profile {
+                        user_id: user.id,
+                        at: Pos2::new(rect.left() + 12.0, rect.bottom() + 4.0),
+                    });
+                }
+            } else {
+                ui.painter().text(
+                    Pos2::new(rect.left() + 20.0, cy),
+                    Align2::LEFT_CENTER,
+                    ch.display_name(),
+                    egui::FontId::proportional(15.5),
+                    theme::TEXT_BRIGHT,
+                );
+            }
+        } else if ch.is_thread() {
+            // Thread header: # parent › [thread icon] thread name | N messages
+            let parent = ch
+                .parent_id
+                .and_then(|pid| app.store.channels.get(&pid))
+                .map(|c| c.display_name())
+                .unwrap_or_else(|| "thread".into());
+            let mut x = rect.left() + 16.0;
+            draw(
+                ui.painter(),
+                Icon::Hash,
+                Rect::from_center_size(Pos2::new(x + 8.0, cy - 1.0), Vec2::splat(18.0)),
+                theme::TEXT_FAINT,
+                2.0,
+            );
+            x += 22.0;
+            let p_rect = ui.painter().text(
+                Pos2::new(x, cy),
+                Align2::LEFT_CENTER,
+                parent,
+                egui::FontId::proportional(15.5),
+                theme::TEXT_MUTED,
+            );
+            x = p_rect.right() + 6.0;
+            ui.painter().text(
+                Pos2::new(x, cy),
+                Align2::LEFT_CENTER,
+                "›",
+                egui::FontId::proportional(16.0),
+                theme::TEXT_FAINT,
+            );
+            x += 12.0;
+            draw(
+                ui.painter(),
+                Icon::Threads,
+                Rect::from_center_size(Pos2::new(x + 8.0, cy - 1.0), Vec2::splat(18.0)),
+                theme::TEXT_FAINT,
+                1.8,
+            );
+            x += 22.0;
+            let max_w = (content_right - x).max(40.0);
+            let name_rect = theme::text_fit(
+                ui.painter(),
+                Pos2::new(x, cy - 1.0),
+                Align2::LEFT_CENTER,
+                &ch.display_name(),
+                15.5,
+                theme::TEXT_BRIGHT,
+                max_w,
+            );
+            let count = ch.message_count();
+            let count_text = format!("{} {}", count, if count == 1 { "message" } else { "messages" });
+            let info_x = name_rect.right() + 12.0;
+            if info_x + 56.0 < content_right {
+                theme::vdivider(ui.painter(), info_x - 6.0, cy - 10.0, cy + 10.0, theme::DIVIDER);
+                theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(info_x, cy - 1.0),
+                    Align2::LEFT_CENTER,
+                    &count_text,
+                    12.5,
+                    theme::TEXT_MUTED,
+                    content_right - info_x,
+                );
+            }
+        } else {
+            let icon_r = Rect::from_center_size(
+                Pos2::new(rect.left() + 24.0, cy - 1.0),
+                Vec2::splat(20.0),
+            );
+            draw(
+                ui.painter(),
+                if ch.is_voice() { Icon::Speaker } else { Icon::Hash },
+                icon_r,
+                theme::TEXT_FAINT,
+                2.0,
+            );
+            let name_x = rect.left() + 40.0;
+            let name_font = egui::FontId::proportional(15.5);
+            let name = theme::fit_text(
+                ui.painter(),
+                &ch.display_name(),
+                &name_font,
+                (content_right - name_x).max(40.0),
+            );
+            let name_rect = ui.painter().text(
+                Pos2::new(name_x, cy - 1.0),
+                Align2::LEFT_CENTER,
+                name,
+                name_font,
+                theme::TEXT_BRIGHT,
+            );
+            if let Some(topic) = ch.topic.clone() {
+                let topic = topic.replace('\n', " ");
+                let div_x = name_rect.right() + 8.0;
+                let topic_x = div_x + 8.0;
+                if !topic.is_empty() && topic_x + 48.0 < content_right {
+                    theme::vdivider(ui.painter(), div_x, cy - 10.0, cy + 10.0, theme::DIVIDER);
+                    theme::text_fit(
+                        ui.painter(),
+                        Pos2::new(topic_x, cy - 1.0),
+                        Align2::LEFT_CENTER,
+                        &topic,
+                        13.0,
+                        theme::TEXT_MUTED,
+                        content_right - topic_x,
+                    );
+                }
+            }
+        }
+    } else {
+        // Home: the sidebar's search box already says "Find or start a
+        // conversation"; the main header carries the Friends title instead.
+        ui.painter().text(
+            Pos2::new(rect.left() + 20.0, cy),
+            Align2::LEFT_CENTER,
+            "Friends",
+            egui::FontId::proportional(15.5),
+            theme::TEXT_BRIGHT,
+        );
+    }
+}
+
+// ── Messages ────────────────────────────────────────────────────────────────
+
+#[allow(clippy::too_many_arguments)]
+fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
+    let Some(channel_id) = app.store.selected_channel else {
+        ui.add_space(12.0);
+        ui.vertical_centered(|ui| {
+            ui.add_space(60.0);
+            ui.label(
+                egui::RichText::new("No one's around to play with Wumpus.")
+                    .size(17.0)
+                    .color(theme::TEXT_BRIGHT),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("Select a channel or DM to start chatting.")
+                    .size(13.5)
+                    .color(theme::TEXT_MUTED),
+            );
+        });
+        return;
+    };
+
+    // Fetch on first open
+    if !app.store.demo && !app.store.messages.contains_key(&channel_id) && !app.loading.contains(&channel_id) && !app.store.channel_errors.contains_key(&channel_id) {
+        app.loading.insert(channel_id);
+        let _ = app.net.tx.send(aether_net::Command::LoadMessages {
+            channel_id,
+            before: None,
+        });
+    }
+
+    // A channel we couldn't read (e.g. 50001 Missing Access): show Discord's
+    // inline notice instead of popping an error toast.
+    if let Some(err) = app.store.channel_errors.get(&channel_id).cloned() {
+        let access = err.contains("Missing Access")
+            || err.contains("Missing Permissions")
+            || err.contains("50001")
+            || err.contains("50013");
+        ui.add_space(12.0);
+        ui.vertical_centered(|ui| {
+            ui.add_space(90.0);
+            let title = if access {
+                "You do not have permission to view this channel."
+            } else {
+                "Messages failed to load."
+            };
+            ui.label(egui::RichText::new(title).size(16.0).color(theme::TEXT_BRIGHT));
+            if !access {
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new(err).size(13.0).color(theme::TEXT_MUTED));
+            }
+        });
+        return;
+    }
+
+    let is_dm_channel = app
+        .store
+        .channels
+        .get(&channel_id)
+        .map(|c| c.is_dm())
+        .unwrap_or(false);
+    let mut all: Vec<Message> = app.store.messages.get(&channel_id).cloned().unwrap_or_default();
+    // Channel search (typed in the header search box) filters the feed.
+    let query_raw = app.store.search_query.trim().to_string();
+    let query = query_raw.to_lowercase();
+    if !query.is_empty() {
+        all.retain(|m| {
+            m.content.to_lowercase().contains(&query)
+                || m.author.display_name().to_lowercase().contains(&query)
+                || m.author.username.to_lowercase().contains(&query)
+        });
+    }
+    let total = all.len();
+    let has_results = !all.is_empty();
+    let visible: Vec<Message> = if total > MAX_RENDERED {
+        all[total - MAX_RENDERED..].to_vec()
+    } else {
+        all
+    };
+
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .max_height(max_height)
+        .stick_to_bottom(true)
+        .show(ui, |ui| {
+            ui.add_space(16.0);
+
+            if !query.is_empty() {
+                let width = ui.available_width();
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::hover());
+                let text = if !has_results {
+                    format!("No results for \"{query_raw}\"")
+                } else {
+                    format!(
+                        "{} result{} for \"{query_raw}\"",
+                        total,
+                        if total == 1 { "" } else { "s" }
+                    )
+                };
+                ui.painter().text(
+                    Pos2::new(rect.left() + 20.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    text,
+                    egui::FontId::proportional(12.5),
+                    theme::TEXT_MUTED,
+                );
+                ui.add_space(4.0);
+            }
+
+            // load-earlier affordance ("virtualization" window)
+            if total > visible.len() {
+                let width = ui.available_width();
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
+                let inner = Rect::from_center_size(rect.center(), Vec2::new(220.0, 30.0));
+                if theme::button(
+                    ui,
+                    inner,
+                    "Load earlier messages",
+                    theme::c(0x4e5058),
+                    theme::TEXT_BRIGHT,
+                    4.0,
+                    13.0,
+                ) {
+                    if let Some(first) = visible.first() {
+                        let _ = app.net.tx.send(aether_net::Command::LoadMessages {
+                            channel_id,
+                            before: Some(first.id),
+                        });
+                    }
+                }
+            }
+
+            // channel intro (guild text channels only — DMs just show messages)
+            if total > 0 && total <= visible.len() && !is_dm_channel && query.is_empty() {
+                let first = visible.first().unwrap();
+                let dt: DateTime<Local> = first.timestamp.into();
+                ui.add_space(8.0);
+                let name = app
+                    .store
+                    .channels
+                    .get(&channel_id)
+                    .map(|c| c.display_name())
+                    .unwrap_or_default();
+                ui.painter().text(
+                    Pos2::new(ui.min_rect().left() + 20.0, ui.cursor().min.y),
+                    Align2::LEFT_TOP,
+                    format!("Welcome to #{}", name),
+                    egui::FontId::proportional(28.0),
+                    theme::TEXT_BRIGHT,
+                );
+                ui.add_space(36.0);
+                ui.painter().text(
+                    Pos2::new(ui.min_rect().left() + 20.0, ui.cursor().min.y),
+                    Align2::LEFT_TOP,
+                    format!("This is the start of the #{} channel. {} ", name, dt.format("%B %-d, %Y")),
+                    egui::FontId::proportional(13.5),
+                    theme::TEXT_MUTED,
+                );
+                ui.add_space(24.0);
+            }
+
+            let guild_id = app.store.selected_guild;
+            let users: HashMap<u64, String> = app.store.resolve_users_map();
+            let channels: HashMap<u64, String> = app.store.resolve_channels_map();
+            let mut spoiler_closures: Vec<u64> = Vec::new();
+            let mut open_links: Vec<String> = Vec::new();
+
+            let mut prev: Option<Message> = None;
+            for m in &visible {
+                // date divider
+                let new_day = match &prev {
+                    Some(p) => !same_local_day(p, m),
+                    None => true,
+                };
+                if new_day {
+                    // Official date dividers carry 24px top margin before the
+                    // (24px) divider strip; keep the first divider snug to the
+                    // channel intro instead.
+                    if prev.is_some() {
+                        ui.add_space(12.0);
+                    }
+                    let dt: DateTime<Local> = m.timestamp.into();
+                    divider_row(ui, &dt.format("%B %-d, %Y").to_string());
+                }
+
+                let grouped = prev.as_ref().map(|p| group_with(p, m)).unwrap_or(false);
+                // Official Discord cozy message rhythm (default message
+                // spacing 16): wrapper padding 2px top/bottom, groupStart
+                // margin-top 17px (spacing + 1px), so the distance from the
+                // previous wrapper's bottom to the next header is 17 + 2 =
+                // 19px. Grouped messages sit 2px apart (just the next padding).
+                let gap = if prev.is_none() || new_day {
+                    8.0
+                } else if grouped {
+                    2.0
+                } else {
+                    19.0
+                };
+                ui.add_space(gap);
+                message_row(
+                    app,
+                    ui,
+                    m,
+                    grouped,
+                    guild_id,
+                    &users,
+                    &channels,
+                    &mut spoiler_closures,
+                    &mut open_links,
+                );
+                prev = Some(m.clone());
+            }
+            ui.add_space(12.0);
+
+            for id in spoiler_closures {
+                app.store.spoilers_revealed.insert(id);
+            }
+            for link in open_links {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+            }
+        });
+}
+
+fn divider_row(ui: &mut egui::Ui, label: &str) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
+    let text_size = theme::measure(ui.painter(), label, egui::FontId::proportional(11.5));
+    let cx = rect.center().x;
+    theme::hdivider(ui.painter(), rect.center().y, rect.left() + 16.0, cx - text_size.x / 2.0 - 8.0, theme::DIVIDER);
+    theme::hdivider(ui.painter(), rect.center().y, cx + text_size.x / 2.0 + 8.0, rect.right() - 16.0, theme::DIVIDER);
+    theme::round_rect(
+        ui.painter(),
+        Rect::from_center_size(rect.center(), Vec2::new(text_size.x + 16.0, 18.0)),
+        9.0,
+        theme::CHAT_BG,
+    );
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        egui::FontId::proportional(11.5),
+        theme::TEXT_MUTED,
+    );
+}
+
+/// Discord-style message header timestamp: "Today at 4:32 PM",
+/// "Yesterday at 4:32 PM", then the full date for older messages.
+fn message_time_label(m: &Message) -> String {
+    let dt: DateTime<Local> = m.timestamp.into();
+    let today = Local::now().date_naive();
+    let day = dt.date_naive();
+    if day == today {
+        format!("Today at {}", dt.format("%-I:%M %p"))
+    } else if day + chrono::Duration::days(1) == today {
+        format!("Yesterday at {}", dt.format("%-I:%M %p"))
+    } else {
+        dt.format("%m/%d/%Y %-I:%M %p").to_string()
+    }
+}
+
+/// Emoji glyph width (and whether an image texture is ready) for a reaction
+/// pill. Custom emoji fall back to their `:name:` label with the label's real
+/// width so the count never overlaps or overflows the pill.
+fn reaction_emoji_metrics(
+    app: &mut AetherApp,
+    painter: &egui::Painter,
+    reaction: &Reaction,
+) -> (f32, bool) {
+    if let Some(url) = reaction.emoji.image_url() {
+        app.textures.request(&url);
+        if app.textures.get(&url).is_some() {
+            return (17.0, true);
+        }
+        let w = theme::measure(
+            painter,
+            &reaction.emoji.display(),
+            egui::FontId::proportional(11.5),
+        )
+        .x
+        .min(80.0);
+        return (w.max(12.0), false);
+    }
+    let display = reaction.emoji.display();
+    if let Some(e) = crate::assets::emoji_for_unicode(&display) {
+        let url = crate::assets::emoji_url(&e.file);
+        app.textures.request(&url);
+        if app.textures.get(&url).is_some() {
+            return (17.0, true);
+        }
+    }
+    let w = theme::measure(painter, &display, egui::FontId::proportional(16.5)).x;
+    (w.max(10.0), false)
+}
+
+/// Inline GIF media resolved for a message row.
+struct GifMedia {
+    src: String,
+    width: u32,
+    height: u32,
+}
+
+fn is_http_url(s: &str) -> bool {
+    let l = s.to_ascii_lowercase();
+    l.starts_with("https://") || l.starts_with("http://")
+}
+
+fn is_gif_file_url(s: &str) -> bool {
+    if !is_http_url(s) {
+        return false;
+    }
+    let l = s.to_ascii_lowercase();
+    let path = l.split(['?', '#']).next().unwrap_or(&l);
+    path.ends_with(".gif") || path.ends_with(".webp")
+}
+
+/// Work out the inline GIF media for a message:
+/// - a standalone GIF page URL remembered in `store.gif_previews` (our own
+///   just-sent GIF, before/without a server unfurl);
+/// - a standalone direct `.gif`/`.webp` link;
+/// - any unfurled embed image that is an animated GIF/WebP (or the preview of
+///   the message's standalone GIF URL).
+///
+/// Returns `(media, hide_text)` where `hide_text` is true when the content is
+/// only the GIF URL and its media is shown instead (Discord hides the raw URL
+/// behind the embed).
+fn gif_media_for(store: &crate::store::Store, m: &Message) -> (Vec<GifMedia>, bool) {
+    let mut media: Vec<GifMedia> = Vec::new();
+    let mut hide_text = false;
+    let trimmed = m.content.trim();
+    let standalone = !trimmed.is_empty() && !trimmed.contains(char::is_whitespace) && is_http_url(trimmed);
+
+    if standalone {
+        if let Some(p) = store.gif_previews.get(trimmed) {
+            media.push(GifMedia {
+                src: p.src.clone(),
+                width: p.width,
+                height: p.height,
+            });
+            hide_text = true;
+        } else if is_gif_file_url(trimmed) {
+            media.push(GifMedia {
+                src: trimmed.to_string(),
+                width: 0,
+                height: 0,
+            });
+            hide_text = true;
+        }
+    }
+
+    let content_preview = if standalone {
+        store.gif_previews.get(trimmed)
+    } else {
+        None
+    };
+
+    for e in &m.embeds {
+        let Some(img) = e.image.as_ref() else { continue };
+        let Some(url) = img.url.as_deref().or(img.proxy_url.as_deref()) else {
+            continue;
+        };
+        if is_gif_file_url(url) {
+            media.push(GifMedia {
+                src: url.to_string(),
+                width: img.width.unwrap_or(0),
+                height: img.height.unwrap_or(0),
+            });
+        } else if let Some(p) = content_preview {
+            if !media.iter().any(|g| g.src == p.src) {
+                media.push(GifMedia {
+                    src: p.src.clone(),
+                    width: p.width,
+                    height: p.height,
+                });
+                hide_text = true;
+            }
+        }
+    }
+    // Deduplicate identical sources (e.g. content preview + embed image).
+    let mut seen = std::collections::HashSet::new();
+    media.retain(|g| seen.insert(g.src.clone()));
+    let hide = hide_text && !media.is_empty();
+    (media, hide)
+}
+
+/// Paint one inline GIF at its natural aspect ratio, scaled down to fit the
+/// message column (max 400px wide, as Discord's GIF/media embeds are) and
+/// animated via [`TextureStore::get_animated`].
+fn render_gif_inline(app: &mut AetherApp, ui: &mut egui::Ui, g: &GifMedia, max_w: f32) {
+    app.textures.request(&g.src);
+    let max_w = max_w.min(400.0);
+    let known = if g.width > 0 && g.height > 0 {
+        Some((g.width as f32, g.height as f32))
+    } else {
+        app.textures.get(&g.src).map(|t| {
+            let s = t.size_vec2();
+            (s.x.max(1.0), s.y.max(1.0))
+        })
+    };
+    let (mut w, mut h) = match known {
+        Some((nw, nh)) => {
+            let scale = (max_w / nw).min(1.0);
+            (nw * scale, nh * scale)
+        }
+        None => (max_w.min(320.0), 180.0),
+    };
+    if h > 360.0 {
+        let s = 360.0 / h;
+        w *= s;
+        h *= s;
+    }
+    w = w.max(48.0);
+    h = h.max(36.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    theme::round_rect(ui.painter(), rect, 8.0, theme::c(0x232428));
+    if let Some(tex) = app.textures.get_animated(ui.ctx(), &g.src) {
+        let clipped = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
+        clipped.image(
+            tex.id(),
+            rect,
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        theme::text_at(
+            ui.painter(),
+            rect.center(),
+            Align2::CENTER_CENTER,
+            "loading GIF…",
+            12.0,
+            theme::TEXT_MUTED,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn message_row(
+    app: &mut AetherApp,
+    ui: &mut egui::Ui,
+    m: &Message,
+    grouped: bool,
+    guild_id: Option<u64>,
+    users: &HashMap<u64, String>,
+    channels: &HashMap<u64, String>,
+    spoiler_closures: &mut Vec<u64>,
+    open_links: &mut Vec<String>,
+) {
+    let width = ui.available_width();
+    let left_pad = 20.0;
+    // Official cozy message geometry: 40px avatar at 20px inset, content
+    // column starts at 40 + 20 + 20 = 80px from the feed edge, and the row
+    // keeps a 20px right margin (--custom-message-margin-horizontal).
+    let content_x = left_pad + 60.0;
+    let content_w = (width - content_x - 20.0).max(80.0);
+    let reply_msg = m.referenced_message.clone();
+    // Reply preview line: 18px line-height + 4px gap before the header.
+    let reply_off = if reply_msg.is_some() { 22.0 } else { 0.0 };
+
+    let row_top = ui.cursor().min.y;
+    // Messages that mention us get Discord's yellow tint + left accent bar.
+    // A placeholder shape is inserted now so the rectangle can be filled in
+    // once the row height is known, without covering the message content.
+    let mention_hl = app.store.message_mentions_me(m);
+    let hl_idx = mention_hl.then(|| ui.painter().add(egui::Shape::Noop));
+    // Hover highlight also sits behind the message content (filled in once the
+    // row's final height, including reactions, is known).
+    let hover_idx = ui.painter().add(egui::Shape::Noop);
+    let mut open_thread: Option<u64> = None;
+
+    // Content (measured first so the row height comes out right)
+    let mut content_rect = Rect::NAN;
+    ui.scope_builder(
+        egui::UiBuilder::new().max_rect(Rect::from_min_size(
+            Pos2::new(ui.min_rect().left() + content_x, row_top),
+            Vec2::new(content_w, ui.available_size().y),
+        )),
+        |ui| {
+            if !grouped {
+                // Header line-height is 22px (official 1.375rem); room for the
+                // name/timestamp line (+ reply reference when present).
+                ui.add_space(22.0 + reply_off);
+            } else if reply_off > 0.0 {
+                ui.add_space(reply_off + 2.0);
+            }
+            let blocks = markdown::parse(&m.content);
+            // GIF messages: the official client sends the GIF's page URL as
+            // content and Discord unfurls it. We render the animated GIF
+            // inline (using the locally remembered `gif_src`, the direct URL,
+            // or the unfurled embed image) and hide the bare URL text.
+            let (gif_media, hide_text) = gif_media_for(&app.store, m);
+            if !hide_text {
+                let resolved = markdown::Resolve {
+                    users,
+                    channels,
+                    spoilers_revealed: &app.store.spoilers_revealed,
+                    textures: Some(&app.textures),
+                };
+                let out = markdown::render(ui, &blocks, &resolved);
+                spoiler_closures.extend(out.spoilers_clicked);
+                open_links.extend(out.links);
+            }
+            ui.add_space(2.0);
+            for g in &gif_media {
+                ui.add_space(2.0);
+                render_gif_inline(app, ui, g, content_w);
+                ui.add_space(2.0);
+            }
+            // Stickers (`message.sticker_items`): default stickers resolve to
+            // the bundled official PNGs; custom guild stickers use the media
+            // CDN (static PNG / APNG).
+            for item in &m.sticker_items {
+                ui.add_space(4.0);
+                if let Some(url) = crate::assets::sticker_render_url(item) {
+                    app.textures.request(&url);
+                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(160.0), Sense::hover());
+                    if let Some(tex) = app.textures.get_animated(ui.ctx(), &url) {
+                        ui.painter().image(
+                            tex.id(),
+                            r,
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        theme::round_rect(ui.painter(), r, 8.0, theme::c(0x2b2d31));
+                        theme::text_at(
+                            ui.painter(),
+                            r.center(),
+                            Align2::CENTER_CENTER,
+                            "loading sticker…",
+                            12.0,
+                            theme::TEXT_MUTED,
+                        );
+                    }
+                    resp.on_hover_text(&item.name);
+                } else {
+                    let (r, resp) =
+                        ui.allocate_exact_size(Vec2::new(220.0, 24.0), Sense::hover());
+                    ui.painter().text(
+                        Pos2::new(r.left(), r.center().y),
+                        Align2::LEFT_CENTER,
+                        format!("Sticker: {}", item.name),
+                        egui::FontId::proportional(13.0),
+                        theme::TEXT_MUTED,
+                    );
+                    resp.on_hover_text("This Lottie sticker isn't bundled with Aether");
+                }
+                ui.add_space(2.0);
+            }
+            // Thread starter card: shown on the message a thread was started
+            // from (`message.thread`), like Discord's "Thread · N replies" pill.
+            if let Some(th) = m.thread.as_deref() {
+                ui.add_space(4.0);
+                let count = th.message_count();
+                let (r, resp) = ui.allocate_exact_size(
+                    Vec2::new(content_w.min(420.0), 26.0),
+                    Sense::click(),
+                );
+                let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                theme::round_rect(ui.painter(), r, 4.0, theme::c(0x2b2d31));
+                draw(
+                    ui.painter(),
+                    Icon::Threads,
+                    Rect::from_center_size(Pos2::new(r.left() + 15.0, r.center().y), Vec2::splat(14.0)),
+                    theme::TEXT_MUTED,
+                    1.6,
+                );
+                let title = format!(
+                    "{}  ·  {} {}",
+                    th.display_name(),
+                    count,
+                    if count == 1 { "reply" } else { "replies" }
+                );
+                theme::text_fit(
+                    ui.painter(),
+                    Pos2::new(r.left() + 28.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    &title,
+                    12.5,
+                    theme::TEXT_NORMAL,
+                    r.width() - 36.0,
+                );
+                if resp.clicked() {
+                    open_thread = Some(th.id);
+                }
+                ui.add_space(2.0);
+            }
+            content_rect = ui.min_rect();
+        },
+    );
+    if let Some(tid) = open_thread {
+        app.open_thread(tid);
+    }
+
+    let base_left = ui.min_rect().left();
+    let content_top = row_top + reply_off;
+
+    // Reply reference line above the message: official 18px line height with
+    // a 4px gap before the header/content line.
+    if let Some(reply) = &reply_msg {
+        let line_cy = row_top + 9.0;
+        let ic = Rect::from_center_size(
+            Pos2::new(base_left + content_x + 6.0, line_cy),
+            Vec2::splat(14.0),
+        );
+        draw(ui.painter(), Icon::Reply, ic, theme::TEXT_FAINT, 1.6);
+        let tx = base_left + content_x + 18.0;
+        let name = reply.author.display_name();
+        let name_col = app.store.message_color_for(guild_id, reply.author.id);
+        let name_rect = ui.painter().text(
+            Pos2::new(tx, line_cy),
+            Align2::LEFT_CENTER,
+            name,
+            egui::FontId::proportional(12.5),
+            name_col,
+        );
+        let snippet: String = reply
+            .content
+            .replace('\n', " ")
+            .chars()
+            .take(120)
+            .collect();
+        theme::text_fit(
+            ui.painter(),
+            Pos2::new(name_rect.right() + 8.0, line_cy),
+            Align2::LEFT_CENTER,
+            &snippet,
+            12.0,
+            theme::TEXT_FAINT,
+            (base_left + content_x + content_w - name_rect.right() - 8.0).max(40.0),
+        );
+    }
+
+    // Paint avatar + name line (absolute coords, no layout impact). Both are
+    // anchored to the scroll area's left edge (`base_left`): the header text
+    // used to be drawn at the raw gutter offset, which put it outside the
+    // feed's clip rect — so names and timestamps never appeared.
+    //
+    // Official cozy geometry: the header is a 22px line (1.375rem), username
+    // 16px / medium in --text-strong (white in DMs), timestamp 12px in the
+    // muted chat color, and the 40px avatar sits 2px below the line top
+    // (Web: avatar margin-top calc(4px - 2px) from the padded wrapper top).
+    if !grouped {
+        let av = Rect::from_min_size(
+            Pos2::new(base_left + left_pad, content_top + 2.0),
+            Vec2::splat(40.0),
+        );
+        avatar(
+            ui.painter(),
+            av,
+            &app.textures,
+            &m.author,
+            Some(app.store.indicator_of(m.author.id)),
+            theme::CHAT_BG,
+        );
+        let resp = ui.interact(av, Id::new("avatar").with(m.id), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if resp.clicked() {
+            app.store.popout = Some(Popout::Profile {
+                user_id: m.author.id,
+                at: Pos2::new(av.right() + 6.0, av.top() - 80.0),
+            });
+        }
+
+        let name_color = app.store.message_color_for(guild_id, m.author.id);
+        let line_cy = content_top + 11.0;
+        let name_rect = ui.painter().text(
+            Pos2::new(base_left + content_x, line_cy),
+            Align2::LEFT_CENTER,
+            m.author.display_name(),
+            egui::FontId::proportional(16.0),
+            name_color,
+        );
+        let mut offset = name_rect.width() + 6.0;
+        if m.author.bot {
+            let tag = Rect::from_center_size(
+                Pos2::new(base_left + content_x + offset + 15.5, line_cy),
+                Vec2::new(31.0, 15.0),
+            );
+            theme::round_rect(ui.painter(), tag, 4.0, theme::BLURPLE);
+            ui.painter().text(
+                tag.center(),
+                Align2::CENTER_CENTER,
+                "APP",
+                egui::FontId::proportional(9.5),
+                Color32::WHITE,
+            );
+            offset += 37.0;
+        }
+        // Discord-style timestamp, vertically centred on the 22px header line.
+        ui.painter().text(
+            Pos2::new(base_left + content_x + offset, line_cy),
+            Align2::LEFT_CENTER,
+            message_time_label(m),
+            egui::FontId::proportional(12.0),
+            theme::TEXT_MUTED,
+        );
+    }
+
+    // Reactions row under the content: Discord-style pills (rounded #2b2d31,
+    // hover #35373c, "me" = blurple tint + 1px blurple border), wrapping onto
+    // extra lines instead of silently dropping pills, with an "Add Reaction"
+    // button at the end while the row is hovered.
+    let mut bottom = content_rect.bottom();
+    if !m.reactions.is_empty() {
+        const PILL_H: f32 = 24.0;
+        const PILL_GAP: f32 = 6.0;
+        const LINE_GAP: f32 = 4.0;
+        const ADD_W: f32 = 32.0;
+        let rx = base_left + content_x;
+        let max_right = rx + content_w;
+        let ry = content_rect.bottom() + 4.0;
+        let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+        // First pass: measure every pill and lay them out left-to-right,
+        // wrapping at the content width.
+        let mut layout: Vec<(usize, Rect, f32, bool)> = Vec::new();
+        let mut x = rx;
+        let mut y = ry;
+        for (i, reaction) in m.reactions.iter().enumerate() {
+            let (emoji_w, has_image) = reaction_emoji_metrics(app, ui.painter(), reaction);
+            let count_text = reaction.count.to_string();
+            let count_w = theme::measure(
+                ui.painter(),
+                &count_text,
+                egui::FontId::proportional(13.0),
+            )
+            .x
+            .max(8.0);
+            let pill_w = (8.0 + emoji_w + 5.0 + count_w + 8.0).max(40.0);
+            if x > rx && x + pill_w > max_right {
+                x = rx;
+                y += PILL_H + LINE_GAP;
+            }
+            layout.push((
+                i,
+                Rect::from_min_size(Pos2::new(x, y), Vec2::new(pill_w, PILL_H)),
+                emoji_w,
+                has_image,
+            ));
+            x += pill_w + PILL_GAP;
+        }
+        let provisional_bottom = y + PILL_H;
+
+        // "Add Reaction" button at the end of the last reaction line, shown
+        // while the row is hovered (wraps onto a fresh line if no room). The
+        // hit area includes the potential wrapped line so the button doesn't
+        // vanish the moment the pointer moves down onto it.
+        let mut add_reaction_btn: Option<Rect> = None;
+        let mut add_wrapped = false;
+        let will_wrap = x + ADD_W > max_right && x > rx;
+        let hover_rect = Rect::from_min_max(
+            Pos2::new(base_left, row_top),
+            Pos2::new(
+                base_left + width,
+                if will_wrap {
+                    provisional_bottom + PILL_H + LINE_GAP
+                } else {
+                    provisional_bottom
+                },
+            ),
+        );
+        if ui.rect_contains_pointer(hover_rect) {
+            let mut ax = x;
+            let mut ay = y;
+            if will_wrap {
+                ax = rx;
+                ay += PILL_H + LINE_GAP;
+                add_wrapped = true;
+            }
+            add_reaction_btn = Some(Rect::from_min_size(
+                Pos2::new(ax, ay),
+                Vec2::new(ADD_W, PILL_H),
+            ));
+        }
+        bottom = if add_wrapped {
+            provisional_bottom + PILL_H + LINE_GAP
+        } else {
+            provisional_bottom
+        };
+
+        // Second pass: paint the pills and register their interactions.
+        for (i, pill, emoji_w, has_image) in &layout {
+            let reaction = &m.reactions[*i];
+            let resp = ui.interact(
+                *pill,
+                Id::new("reaction").with(m.id).with(reaction.emoji.key()),
+                Sense::click(),
+            );
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let bg = if reaction.me {
+                if resp.hovered() {
+                    theme::rgba(0x5865f2, 64)
+                } else {
+                    theme::rgba(0x5865f2, 38)
+                }
+            } else if resp.hovered() {
+                theme::c(0x35373c)
+            } else {
+                theme::c(0x2b2d31)
+            };
+            theme::round_rect(ui.painter(), *pill, 8.0, bg);
+            if reaction.me {
+                ui.painter().rect_stroke(
+                    *pill,
+                    8.0,
+                    egui::Stroke::new(1.0, theme::BLURPLE),
+                    egui::StrokeKind::Inside,
+                );
+            } else {
+                ui.painter().rect_stroke(
+                    *pill,
+                    8.0,
+                    egui::Stroke::new(
+                        1.0,
+                        if resp.hovered() {
+                            theme::c(0x4e5058)
+                        } else {
+                            theme::rgba(0xffffff, 10)
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
+                );
+            }
+            let ex = pill.left() + 8.0;
+            let ecy = pill.center().y;
+            if reaction.emoji.id.is_some() {
+                let mut drawn = false;
+                if *has_image {
+                    if let Some(url) = reaction.emoji.image_url() {
+                        if let Some(tex) = app.textures.get(&url) {
+                            let er = Rect::from_center_size(
+                                Pos2::new(ex + emoji_w / 2.0, ecy),
+                                Vec2::splat(17.0),
+                            );
+                            ui.painter()
+                                .image(tex.id(), er, uv, Color32::WHITE);
+                            drawn = true;
+                        }
+                    }
+                }
+                if !drawn {
+                    // Custom emoji still loading (or blocked): show `:name:`
+                    // clipped to the measured slot instead of a bare id.
+                    theme::text_fit(
+                        ui.painter(),
+                        Pos2::new(ex, ecy),
+                        Align2::LEFT_CENTER,
+                        &reaction.emoji.display(),
+                        11.5,
+                        theme::TEXT_MUTED,
+                        *emoji_w,
+                    );
+                }
+            } else {
+                let display = reaction.emoji.display();
+                let mut drawn = false;
+                if *has_image {
+                    if let Some(e) = crate::assets::emoji_for_unicode(&display) {
+                        let url = crate::assets::emoji_url(&e.file);
+                        if let Some(tex) = app.textures.get(&url) {
+                            let er = Rect::from_center_size(
+                                Pos2::new(ex + emoji_w / 2.0, ecy),
+                                Vec2::splat(18.0),
+                            );
+                            ui.painter()
+                                .image(tex.id(), er, uv, Color32::WHITE);
+                            drawn = true;
+                        }
+                    }
+                }
+                if !drawn {
+                    ui.painter().text(
+                        Pos2::new(ex, ecy),
+                        Align2::LEFT_CENTER,
+                        &display,
+                        egui::FontId::proportional(16.0),
+                        theme::TEXT_NORMAL,
+                    );
+                }
+            }
+            let count_text = reaction.count.to_string();
+            ui.painter().text(
+                Pos2::new(pill.left() + 8.0 + emoji_w + 5.0, ecy),
+                Align2::LEFT_CENTER,
+                &count_text,
+                egui::FontId::proportional(13.0),
+                if reaction.me {
+                    theme::TEXT_MENTION
+                } else {
+                    theme::TEXT_MUTED
+                },
+            );
+            let tip = if reaction.me {
+                "You reacted — click to remove".to_string()
+            } else {
+                format!("{} reacted — click to add", reaction.count)
+            };
+            let resp = resp.on_hover_text(tip);
+            if resp.clicked() {
+                let key = reaction.emoji.key();
+                app.toggle_reaction(m.channel_id, m.id, &key);
+            }
+        }
+
+        if let Some(btn) = add_reaction_btn {
+            let resp = ui.interact(btn, Id::new("reaction-add").with(m.id), Sense::click());
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            let bg = if resp.hovered() {
+                theme::c(0x35373c)
+            } else {
+                theme::c(0x2b2d31)
+            };
+            theme::round_rect(ui.painter(), btn, 8.0, bg);
+            ui.painter().rect_stroke(
+                btn,
+                8.0,
+                egui::Stroke::new(1.0, theme::rgba(0xffffff, 10)),
+                egui::StrokeKind::Inside,
+            );
+            let fg = if resp.hovered() {
+                theme::TEXT_BRIGHT
+            } else {
+                theme::TEXT_MUTED
+            };
+            draw(
+                ui.painter(),
+                Icon::Emoji,
+                Rect::from_center_size(
+                    Pos2::new(btn.left() + 14.0, btn.center().y),
+                    Vec2::splat(15.0),
+                ),
+                fg,
+                1.6,
+            );
+            // Tiny plus beside the smiley, like Discord's add-reaction glyph.
+            let pc = Pos2::new(btn.right() - 8.5, btn.center().y - 4.0);
+            ui.painter().line_segment(
+                [Pos2::new(pc.x - 3.0, pc.y), Pos2::new(pc.x + 3.0, pc.y)],
+                egui::Stroke::new(1.6, fg),
+            );
+            ui.painter().line_segment(
+                [Pos2::new(pc.x, pc.y - 3.0), Pos2::new(pc.x, pc.y + 3.0)],
+                egui::Stroke::new(1.6, fg),
+            );
+            let resp = resp.on_hover_text("Add Reaction");
+            if resp.clicked() {
+                app.store.popout = Some(Popout::EmojiPicker {
+                    at: Pos2::new(btn.left() - 196.0, btn.top() - 468.0),
+                    react_to: Some(m.id),
+                });
+            }
+        }
+        // The spacing to the next row is applied by the messages loop after
+        // the cursor is advanced to this row's exact visual bottom.
+    }
+
+    // Mention highlight (behind the content, in the placeholder's z-order).
+    if let Some(idx) = hl_idx {
+        let hl = Rect::from_min_max(
+            Pos2::new(base_left, row_top - 1.0),
+            Pos2::new(base_left + width, bottom + 3.0),
+        );
+        ui.painter().set(
+            idx,
+            egui::Shape::Rect(egui::epaint::RectShape::filled(
+                hl,
+                2.0,
+                theme::rgba(0xfaa61a, 24),
+            )),
+        );
+        theme::round_rect(
+            ui.painter(),
+            Rect::from_min_size(Pos2::new(hl.left(), hl.top()), Vec2::new(2.0, hl.height())),
+            1.0,
+            theme::c(0xfaa61a),
+        );
+    }
+
+    // Hover highlight + message action toolbar (react / reply / thread / delete)
+    if content_rect.is_finite() {
+        let row_rect = Rect::from_min_max(
+            Pos2::new(base_left, row_top),
+            Pos2::new(base_left + width, bottom),
+        );
+        let resp = ui.interact(row_rect, Id::new("msg-row").with(m.id), Sense::hover());
+        if resp.hovered() {
+            // Hover tint goes into the placeholder behind the message content
+            // (not over it, which washed out text/emoji).
+            let hov = Rect::from_min_max(
+                Pos2::new(base_left, row_top - 2.0),
+                Pos2::new(base_left + width, bottom + 1.0),
+            );
+            ui.painter().set(
+                hover_idx,
+                egui::Shape::Rect(egui::epaint::RectShape::filled(
+                    hov,
+                    4.0,
+                    theme::rgba(0xffffff, 9),
+                )),
+            );
+            let can_delete = app.store.can_delete_message(m);
+            let can_thread = guild_id.is_some()
+                && !app.store.threads.contains_key(&m.channel_id)
+                && m.thread.is_none()
+                && m.is_normal();
+            let mut items: Vec<(Icon, &str)> =
+                vec![(Icon::Emoji, "Add Reaction"), (Icon::Reply, "Reply")];
+            if can_thread {
+                items.push((Icon::Threads, "Create Thread"));
+            }
+            if can_delete {
+                items.push((Icon::Trash, "Delete"));
+            }
+            let bw = 30.0;
+            let tw = items.len() as f32 * bw + 8.0;
+            let tr = Rect::from_min_size(
+                Pos2::new(
+                    (row_rect.right() - tw - 6.0).max(row_rect.left() + 80.0),
+                    row_rect.top() + 2.0,
+                ),
+                Vec2::new(tw, 30.0),
+            );
+            theme::round_rect(ui.painter(), tr, 6.0, theme::c(0x313338));
+            ui.painter().rect_stroke(
+                tr,
+                6.0,
+                egui::Stroke::new(1.0, theme::c(0x1e1f22)),
+                egui::StrokeKind::Inside,
+            );
+            let mut bx = tr.left() + 4.0;
+            for (icon, tip) in items {
+                let br = Rect::from_min_size(Pos2::new(bx, tr.top() + 3.0), Vec2::splat(24.0));
+                let bresp =
+                    ui.interact(br, Id::new("msg-act").with(m.id).with(tip), Sense::click());
+                let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                let is_delete = tip == "Delete";
+                if bresp.hovered() {
+                    let hbg = if is_delete {
+                        theme::rgba(0xf23f43, 44)
+                    } else {
+                        theme::c(0x3a3c42)
+                    };
+                    theme::round_rect(ui.painter(), br, 4.0, hbg);
+                }
+                let fg = if is_delete {
+                    if bresp.hovered() {
+                        theme::c(0xf23f43)
+                    } else {
+                        theme::TEXT_NORMAL
+                    }
+                } else if bresp.hovered() {
+                    theme::TEXT_BRIGHT
+                } else {
+                    theme::TEXT_NORMAL
+                };
+                draw(ui.painter(), icon, br.shrink(5.0), fg, 1.8);
+                let bresp = bresp.on_hover_text(tip);
+                if bresp.clicked() {
+                    match tip {
+                        "Add Reaction" => {
+                            let at = Pos2::new(tr.right() - 424.0, tr.bottom() + 8.0);
+                            app.store.popout = Some(Popout::EmojiPicker {
+                                at,
+                                react_to: Some(m.id),
+                            });
+                        }
+                        "Reply" => {
+                            app.store.draft_replies.insert(m.channel_id, m.id);
+                        }
+                        "Create Thread" => {
+                            app.open_new_thread(m.channel_id, Some(m.id));
+                        }
+                        "Delete" => {
+                            app.request_delete_message(m.channel_id, m.id);
+                        }
+                        _ => {}
+                    }
+                }
+                bx += bw;
+            }
+        }
+    }
+    // Pin the parent cursor to the exact visual bottom of the row (content
+    // bottom for plain messages, last reaction line / add button when
+    // present). scope_builder only advanced to content bottom + default item
+    // spacing, so reactions used to leave inconsistent gaps.
+    let cursor_y = ui.cursor().min.y;
+    if bottom > cursor_y {
+        ui.add_space(bottom - cursor_y);
+    }
+}
+
+// ── Typing ──────────────────────────────────────────────────────────────────
+
+fn typing_row(app: &mut AetherApp, ui: &mut egui::Ui) {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
+    if let Some(cid) = app.store.selected_channel {
+        let names = app.store.typing_names(cid);
+        if !names.is_empty() {
+            let text = match names.len() {
+                1 => format!("{} is typing…", names[0]),
+                2 => format!("{} and {} are typing…", names[0], names[1]),
+                _ => format!("Several people are typing…"),
+            };
+            ui.painter().text(
+                Pos2::new(rect.left() + 24.0, rect.center().y),
+                Align2::LEFT_CENTER,
+                text,
+                egui::FontId::proportional(12.5),
+                theme::TEXT_NORMAL,
+            );
+        }
+    }
+}
+
+// ── Composer ────────────────────────────────────────────────────────────────
+
+fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
+    let width = ui.available_width();
+    let Some(channel_id) = app.store.selected_channel else { return };
+
+    let reply_target = app.store.draft_replies.get(&channel_id).copied();
+    let extra = if reply_target.is_some() { 24.0 } else { 0.0 };
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, COMPOSER_H + extra), Sense::hover());
+    let box_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 16.0, rect.top() + 2.0),
+        Vec2::new(width - 32.0, 44.0 + extra),
+    );
+    let row_cy = box_rect.bottom() - 22.0;
+    theme::round_rect(ui.painter(), box_rect, 8.0, theme::COMPOSER_BG);
+
+    // Reply bar (above the input, inside the composer) when replying.
+    if let Some(reply_id) = reply_target {
+        let target = app
+            .store
+            .messages
+            .get(&channel_id)
+            .and_then(|l| l.iter().find(|m| m.id == reply_id))
+            .cloned();
+        let bar_cy = box_rect.top() + extra / 2.0;
+        draw(
+            ui.painter(),
+            Icon::Reply,
+            Rect::from_center_size(Pos2::new(box_rect.left() + 20.0, bar_cy), Vec2::splat(14.0)),
+            theme::TEXT_MUTED,
+            1.6,
+        );
+        if let Some(t) = &target {
+            let name = t.author.display_name().to_string();
+            let name_rect = ui.painter().text(
+                Pos2::new(box_rect.left() + 34.0, bar_cy),
+                Align2::LEFT_CENTER,
+                format!("Replying to {name}"),
+                egui::FontId::proportional(12.5),
+                theme::TEXT_NORMAL,
+            );
+            let snippet: String = t.content.replace('\n', " ").chars().take(100).collect();
+            theme::text_fit(
+                ui.painter(),
+                Pos2::new(name_rect.right() + 8.0, bar_cy),
+                Align2::LEFT_CENTER,
+                &snippet,
+                12.0,
+                theme::TEXT_FAINT,
+                (box_rect.right() - 60.0 - name_rect.right() - 8.0).max(30.0),
+            );
+        } else {
+            ui.painter().text(
+                Pos2::new(box_rect.left() + 34.0, bar_cy),
+                Align2::LEFT_CENTER,
+                "Replying to a message",
+                egui::FontId::proportional(12.5),
+                theme::TEXT_NORMAL,
+            );
+        }
+        let xr = Rect::from_center_size(Pos2::new(box_rect.right() - 22.0, bar_cy), Vec2::splat(22.0));
+        let xresp = ui.interact(xr, Id::new("reply-cancel"), Sense::click());
+        let xresp = xresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if xresp.hovered() {
+            theme::round_rect(ui.painter(), xr, 4.0, theme::c(0x44474e));
+        }
+        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED, 1.8);
+        let xresp = xresp.on_hover_text("Cancel reply");
+        if xresp.clicked() {
+            app.store.draft_replies.remove(&channel_id);
+        }
+    }
+
+    // + attach button
+    let attach = Rect::from_center_size(
+        Pos2::new(box_rect.left() + 26.0, row_cy),
+        Vec2::splat(28.0),
+    );
+    let attach_resp = ui.interact(attach, Id::new("attach"), Sense::click());
+    let attach_resp = attach_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if attach_resp.hovered() {
+        ui.painter().circle_filled(attach.center(), 13.0, theme::c(0x44474e));
+    }
+    draw(ui.painter(), Icon::Attach, attach.shrink(4.0), theme::TEXT_MUTED, 2.0);
+    if attach_resp.clicked() {
+        app.store.push_toast(
+            aether_net::ToastKind::Info,
+            "File attachments are not supported in this build",
+        );
+    }
+
+    // sticker + gif + emoji buttons (right)
+    let sticker_r = Rect::from_center_size(
+        Pos2::new(box_rect.right() - 90.0, row_cy),
+        Vec2::splat(26.0),
+    );
+    let gif_r = Rect::from_center_size(
+        Pos2::new(box_rect.right() - 58.0, row_cy),
+        Vec2::splat(26.0),
+    );
+    let emoji_r = Rect::from_center_size(
+        Pos2::new(box_rect.right() - 26.0, row_cy),
+        Vec2::splat(26.0),
+    );
+    for (id, icon, r) in [
+        ("sticker-btn", Icon::Sticker, sticker_r),
+        ("gif-btn", Icon::Gif, gif_r),
+        ("emoji-btn", Icon::Emoji, emoji_r),
+    ] {
+        let resp = ui.interact(r, Id::new(id), Sense::click());
+        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let active = (id == "sticker-btn"
+            && matches!(app.store.popout, Some(Popout::StickerPicker { .. })))
+            || (id == "gif-btn" && matches!(app.store.popout, Some(Popout::GifPicker { .. })))
+            || (id == "emoji-btn" && matches!(app.store.popout, Some(Popout::EmojiPicker { .. })));
+        if resp.hovered() || active {
+            ui.painter().circle_filled(r.center(), 12.0, theme::c(0x44474e));
+        }
+        draw(
+            ui.painter(),
+            icon,
+            r.shrink(4.0),
+            if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
+            2.0,
+        );
+        let resp = resp.on_hover_text(match id {
+            "sticker-btn" => "Stickers",
+            "gif-btn" => "GIF",
+            _ => "Emoji",
+        });
+        if id == "emoji-btn" && resp.clicked() {
+            let at = Pos2::new(box_rect.right() - 424.0, box_rect.top() - 460.0 + extra);
+            let close = matches!(app.store.popout, Some(Popout::EmojiPicker { .. }));
+            app.store.popout = if close {
+                None
+            } else {
+                Some(Popout::EmojiPicker { at, react_to: None })
+            };
+        }
+        if id == "sticker-btn" && resp.clicked() {
+            let at = Pos2::new(box_rect.right() - 424.0, box_rect.top() - 460.0 + extra);
+            let close = matches!(app.store.popout, Some(Popout::StickerPicker { .. }));
+            app.store.popout = if close {
+                None
+            } else {
+                Some(Popout::StickerPicker { at })
+            };
+        }
+        if id == "gif-btn" && resp.clicked() {
+            let at = Pos2::new(box_rect.right() - 424.0, box_rect.top() - 460.0 + extra);
+            let close = matches!(app.store.popout, Some(Popout::GifPicker { .. }));
+            if close {
+                app.close_gif_picker();
+            } else {
+                app.open_gif_picker(at);
+            }
+        }
+    }
+
+    // Text edit (lower part of the box when the reply bar is visible)
+    let edit_rect = Rect::from_min_max(
+        Pos2::new(box_rect.left() + 48.0, box_rect.top() + extra + 4.0),
+        Pos2::new(box_rect.right() - 118.0, box_rect.bottom() - 4.0),
+    );
+    // ── @mention / #channel autocomplete state ──────────────────────────
+    let draft_snapshot = app.store.drafts.get(&channel_id).cloned().unwrap_or_default();
+    let ac = if app.composer_focused {
+        crate::autocomplete::detect(&app.store, channel_id, &draft_snapshot)
+    } else {
+        None
+    };
+    let mut ac_applied = false;
+    let mut ac_open = false;
+    if let Some(state) = &ac {
+        if app.ac_key != state.key {
+            app.ac_key = state.key.clone();
+            app.ac_index = 0;
+            app.ac_dismissed = None;
+        }
+        let dismissed = app.ac_dismissed.as_deref() == Some(state.key.as_str());
+        if !dismissed && !state.candidates.is_empty() {
+            ac_open = true;
+            let n = state.candidates.len();
+            if app.ac_index >= n {
+                app.ac_index = 0;
+            }
+            let mut pick: Option<usize> = None;
+            let mut close = false;
+            ui.ctx().input_mut(|i| {
+                let down = i.key_pressed(egui::Key::ArrowDown);
+                let up = i.key_pressed(egui::Key::ArrowUp);
+                let esc = i.key_pressed(egui::Key::Escape);
+                let accept = (i.key_pressed(egui::Key::Enter) || i.key_pressed(egui::Key::Tab))
+                    && !i.modifiers.shift;
+                if down {
+                    app.ac_index = (app.ac_index + 1) % n;
+                }
+                if up {
+                    app.ac_index = (app.ac_index + n - 1) % n;
+                }
+                if esc {
+                    close = true;
+                }
+                if accept {
+                    pick = Some(app.ac_index);
+                }
+                if down || up || esc || accept {
+                    // Swallow the keys so the TextEdit neither moves the caret
+                    // nor inserts a newline/tab, and Enter doesn't send.
+                    i.events.retain(|e| {
+                        !matches!(
+                            e,
+                            egui::Event::Key { key, pressed: true, .. }
+                                if (*key == egui::Key::ArrowDown && down)
+                                    || (*key == egui::Key::ArrowUp && up)
+                                    || (*key == egui::Key::Escape && esc)
+                                    || ((*key == egui::Key::Enter || *key == egui::Key::Tab) && accept)
+                        )
+                    });
+                }
+            });
+            if close {
+                app.ac_dismissed = Some(state.key.clone());
+                ac_open = false;
+            }
+            if let Some(idx) = pick {
+                if let Some(insertion) = state.insertion(idx) {
+                    let new_draft = format!("{}{}", &draft_snapshot[..state.start], insertion);
+                    if let Some(d) = app.store.drafts.get_mut(&channel_id) {
+                        *d = new_draft;
+                    }
+                    app.ac_index = 0;
+                    app.ac_key.clear();
+                    app.ac_dismissed = None;
+                    ac_open = false;
+                    ac_applied = true;
+                }
+            }
+        }
+    }
+    let _ = ac_applied;
+
+    // Enter-to-send: swallow the Enter key event before the TextEdit sees it
+    // so no newline gets inserted (Shift+Enter still inserts a newline).
+    // `composer_focused` is last frame's `resp.has_focus()`, refreshed just
+    // after the TextEdit below.
+    let mut send = false;
+    if app.composer_focused {
+        ui.ctx().input_mut(|i| {
+            if i.key_pressed(egui::Key::Enter) && !i.modifiers.shift {
+                send = true;
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Enter,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                });
+            }
+        });
+    }
+
+    let draft = app.store.drafts.entry(channel_id).or_default();
+    let resp = ui.put(
+        edit_rect,
+        egui::TextEdit::multiline(draft)
+            .id(Id::new("composer-input"))
+            .hint_text(egui::RichText::new(format!(
+                "Message {}",
+                app.store
+                    .channels
+                    .get(&channel_id)
+                    .map(|c| {
+                        if c.is_dm() {
+                            format!("@{}", c.display_name())
+                        } else {
+                            format!("#{}", c.display_name())
+                        }
+                    })
+                    .unwrap_or_default()
+            )))
+            .font(egui::TextStyle::Body)
+            .text_color(theme::TEXT_NORMAL)
+            .frame(false),
+    );
+    app.composer_focused = resp.has_focus();
+
+    // ── Autocomplete popup above the composer ───────────────────────────
+    if ac_open && !ac_applied {
+        if let Some(state) = ac.as_ref() {
+            let popup_w = 330.0_f32.min((width - 24.0).max(240.0));
+            let row_h = 36.0;
+            let header_h = 26.0;
+            let popup_h = header_h + state.candidates.len() as f32 * row_h + 6.0;
+            let pos = Pos2::new(
+                (box_rect.left() + 8.0).min(ui.ctx().screen_rect().right() - popup_w - 4.0),
+                (box_rect.top() - popup_h - 6.0).max(4.0),
+            );
+            let selected = app.ac_index;
+            let area_ctx = ui.ctx().clone();
+            egui::Area::new(Id::new("composer-autocomplete"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(pos)
+                .show(&area_ctx, |ui| {
+                    let panel = Rect::from_min_size(pos, Vec2::new(popup_w, popup_h));
+                    let bg = theme::c(0x2b2d31);
+                    theme::round_rect(ui.painter(), panel, 8.0, bg);
+                    theme::stroke_rect(
+                        ui.painter(),
+                        panel,
+                        8.0,
+                        egui::Stroke::new(1.0_f32, theme::c(0x1e1f22)),
+                    );
+                    ui.painter().text(
+                        Pos2::new(panel.left() + 12.0, panel.top() + header_h / 2.0 + 1.0),
+                        Align2::LEFT_CENTER,
+                        match state.kind {
+                            crate::autocomplete::AcKind::User => "MEMBERS",
+                            crate::autocomplete::AcKind::Channel => "TEXT CHANNELS",
+                        },
+                        egui::FontId::proportional(11.0),
+                        theme::TEXT_MUTED,
+                    );
+                    let mut click: Option<usize> = None;
+                    for (idx, c) in state.candidates.iter().enumerate() {
+                        let row = Rect::from_min_size(
+                            Pos2::new(
+                                panel.left() + 4.0,
+                                panel.top() + header_h + idx as f32 * row_h,
+                            ),
+                            Vec2::new(popup_w - 8.0, row_h - 2.0),
+                        );
+                        let resp = ui.interact(
+                            row,
+                            Id::new("ac-candidate").with(idx),
+                            Sense::click(),
+                        );
+                        let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let is_sel = idx == selected || resp.hovered();
+                        if is_sel {
+                            theme::round_rect(ui.painter(), row, 4.0, theme::c(0x393c41));
+                        }
+                        let icon_rect = Rect::from_center_size(
+                            Pos2::new(row.left() + 20.0, row.center().y),
+                            Vec2::splat(24.0),
+                        );
+                        match state.kind {
+                            crate::autocomplete::AcKind::User => {
+                                if let Some(u) = app.store.find_user(c.id) {
+                                    avatar(
+                                        ui.painter(),
+                                        icon_rect,
+                                        &app.textures,
+                                        &u,
+                                        Some(app.store.indicator_of(u.id)),
+                                        if is_sel { theme::c(0x393c41) } else { bg },
+                                    );
+                                } else {
+                                    ui.painter().circle_filled(icon_rect.center(), 10.0, theme::BLURPLE);
+                                }
+                            }
+                            crate::autocomplete::AcKind::Channel => {
+                                draw(
+                                    ui.painter(),
+                                    Icon::Hash,
+                                    icon_rect.shrink(5.0),
+                                    theme::TEXT_MUTED,
+                                    2.0,
+                                );
+                            }
+                        }
+                        theme::text_fit(
+                            ui.painter(),
+                            Pos2::new(row.left() + 40.0, row.center().y - 6.0),
+                            Align2::LEFT_CENTER,
+                            &c.label,
+                            14.0,
+                            theme::TEXT_BRIGHT,
+                            row.width() - 48.0,
+                        );
+                        if let Some(sub) = &c.sub {
+                            theme::text_fit(
+                                ui.painter(),
+                                Pos2::new(row.left() + 40.0, row.center().y + 8.0),
+                                Align2::LEFT_CENTER,
+                                sub,
+                                11.5,
+                                theme::TEXT_MUTED,
+                                row.width() - 48.0,
+                            );
+                        }
+                        if resp.clicked() {
+                            click = Some(idx);
+                        }
+                    }
+                    if let Some(idx) = click {
+                        if let Some(insertion) = state.insertion(idx) {
+                            let new_draft =
+                                format!("{}{}", &draft_snapshot[..state.start], insertion);
+                            if let Some(d) = app.store.drafts.get_mut(&channel_id) {
+                                *d = new_draft;
+                            }
+                            app.ac_index = 0;
+                            app.ac_key.clear();
+                            app.ac_dismissed = None;
+                        }
+                    }
+                });
+        }
+    }
+
+    if send && resp.has_focus() {
+        let content = app
+            .store
+            .drafts
+            .get(&channel_id)
+            .cloned()
+            .unwrap_or_default();
+        let content = content.trim().to_string();
+        if !content.is_empty() {
+            let reply_to = app
+                .store
+                .draft_replies
+                .get(&channel_id)
+                .copied()
+                .filter(|rid| {
+                    app.store
+                        .messages
+                        .get(&channel_id)
+                        .map(|l| l.iter().any(|m| m.id == *rid))
+                        .unwrap_or(false)
+                });
+            app.send_message(channel_id, content, reply_to);
+        }
+        if let Some(d) = app.store.drafts.get_mut(&channel_id) {
+            d.clear();
+        }
+    }
+}
+
+// ── Pinned messages panel ───────────────────────────────────────────────────
+
+fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
+    let Some(channel_id) = app.store.selected_channel else {
+        return;
+    };
+    let bounds = ui.max_rect();
+    let w = 340.0_f32.min((bounds.width() - 24.0).max(220.0));
+    let panel = Rect::from_min_max(
+        Pos2::new(bounds.right() - w - 12.0, bounds.top() + 8.0),
+        Pos2::new(bounds.right() - 12.0, bounds.bottom() - 8.0),
+    );
+    // soft drop shadow
+    ui.painter().rect_filled(panel.translate(Vec2::new(0.0, 2.0)), 8.0, theme::rgba(0x000000, 70));
+    theme::round_rect(ui.painter(), panel, 8.0, theme::c(0x2b2d31));
+    ui.painter().rect_stroke(
+        panel,
+        8.0,
+        egui::Stroke::new(1.0, theme::c(0x1e1f22)),
+        egui::StrokeKind::Inside,
+    );
+
+    let header_h = 44.0;
+    ui.painter().text(
+        Pos2::new(panel.left() + 16.0, panel.top() + header_h / 2.0),
+        Align2::LEFT_CENTER,
+        "Pinned Messages",
+        egui::FontId::proportional(15.0),
+        theme::TEXT_BRIGHT,
+    );
+    let close = Rect::from_center_size(
+        Pos2::new(panel.right() - 22.0, panel.top() + header_h / 2.0),
+        Vec2::splat(24.0),
+    );
+    let cresp = ui.interact(close, Id::new("pins-close"), Sense::click());
+    let cresp = cresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cresp.hovered() {
+        theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
+    }
+    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED, 1.8);
+    if cresp.clicked() {
+        app.store.pins_open = false;
+    }
+    ui.painter().line_segment(
+        [
+            Pos2::new(panel.left() + 8.0, panel.top() + header_h),
+            Pos2::new(panel.right() - 8.0, panel.top() + header_h),
+        ],
+        egui::Stroke::new(1.0, theme::DIVIDER),
+    );
+
+    let list_rect = Rect::from_min_max(
+        Pos2::new(panel.left() + 8.0, panel.top() + header_h + 6.0),
+        Pos2::new(panel.right() - 8.0, panel.bottom() - 6.0),
+    );
+    let pins = app.store.pins.get(&channel_id).cloned();
+    match pins {
+        None => {
+            ui.painter().text(
+                list_rect.center(),
+                Align2::CENTER_CENTER,
+                "Loading pinned messages…",
+                egui::FontId::proportional(12.5),
+                theme::TEXT_MUTED,
+            );
+        }
+        Some(list) if list.is_empty() => {
+            ui.painter().text(
+                Pos2::new(list_rect.center().x, list_rect.top() + 40.0),
+                Align2::CENTER_CENTER,
+                "No pinned messages",
+                egui::FontId::proportional(14.0),
+                theme::TEXT_NORMAL,
+            );
+            ui.painter().text(
+                Pos2::new(list_rect.center().x, list_rect.top() + 62.0),
+                Align2::CENTER_CENTER,
+                "Any messages you pin will appear here.",
+                egui::FontId::proportional(12.0),
+                theme::TEXT_MUTED,
+            );
+        }
+        Some(list) => {
+            ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("pins-scroll")
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(6.0);
+                        for m in list.iter().rev() {
+                            pinned_row(app, ui, m);
+                            ui.add_space(4.0);
+                        }
+                        ui.add_space(6.0);
+                    });
+            });
+        }
+    }
+}
+
+fn pinned_row(app: &AetherApp, ui: &mut egui::Ui, m: &Message) {
+    let width = ui.available_width();
+    let text_w = (width - 64.0).max(60.0);
+    let galley = ui.painter().layout(
+        m.content.clone(),
+        egui::FontId::proportional(13.0),
+        theme::TEXT_NORMAL,
+        text_w,
+    );
+    let h = 36.0 + galley.size().y + 12.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+    theme::round_rect(ui.painter(), rect, 6.0, theme::c(0x313338));
+    let av = Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.top() + 10.0), Vec2::splat(32.0));
+    avatar(
+        ui.painter(),
+        av,
+        &app.textures,
+        &m.author,
+        Some(app.store.indicator_of(m.author.id)),
+        theme::c(0x313338),
+    );
+    let name_color = app.store.message_color_for(app.store.selected_guild, m.author.id);
+    ui.painter().text(
+        Pos2::new(av.right() + 8.0, rect.top() + 20.0),
+        Align2::LEFT_CENTER,
+        m.author.display_name(),
+        egui::FontId::proportional(14.0),
+        name_color,
+    );
+    let dt: DateTime<Local> = m.timestamp.into();
+    ui.painter().text(
+        Pos2::new(rect.right() - 10.0, rect.top() + 20.0),
+        Align2::RIGHT_CENTER,
+        dt.format("%m/%d/%Y %H:%M").to_string(),
+        egui::FontId::proportional(10.5),
+        theme::TEXT_FAINT,
+    );
+    ui.painter().galley(Pos2::new(rect.left() + 50.0, rect.top() + 36.0), galley, theme::TEXT_NORMAL);
+}
+// ── Threads panel / Mentions inbox ─────────────────────────────────────────
+
+fn side_panel_rect(ui: &mut egui::Ui) -> Rect {
+    let bounds = ui.max_rect();
+    let w = 340.0_f32.min((bounds.width() - 24.0).max(220.0));
+    Rect::from_min_max(
+        Pos2::new(bounds.right() - w - 12.0, bounds.top() + 8.0),
+        Pos2::new(bounds.right() - 12.0, bounds.bottom() - 8.0),
+    )
+}
+
+/// Shared frame + title + close button for the right-side floating panels.
+/// Returns true when the close button was clicked.
+fn side_panel_frame(ui: &mut egui::Ui, panel: Rect, title: &str, close_id: &str) -> bool {
+    ui.painter()
+        .rect_filled(panel.translate(Vec2::new(0.0, 2.0)), 8.0, theme::rgba(0x000000, 70));
+    theme::round_rect(ui.painter(), panel, 8.0, theme::c(0x2b2d31));
+    ui.painter().rect_stroke(
+        panel,
+        8.0,
+        egui::Stroke::new(1.0, theme::c(0x1e1f22)),
+        egui::StrokeKind::Inside,
+    );
+    let header_h = 44.0;
+    ui.painter().text(
+        Pos2::new(panel.left() + 16.0, panel.top() + header_h / 2.0),
+        Align2::LEFT_CENTER,
+        title,
+        egui::FontId::proportional(15.0),
+        theme::TEXT_BRIGHT,
+    );
+    let close = Rect::from_center_size(
+        Pos2::new(panel.right() - 22.0, panel.top() + header_h / 2.0),
+        Vec2::splat(24.0),
+    );
+    let cresp = ui.interact(close, Id::new(close_id), Sense::click());
+    let cresp = cresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if cresp.hovered() {
+        theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
+    }
+    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED, 1.8);
+    ui.painter().line_segment(
+        [
+            Pos2::new(panel.left() + 8.0, panel.top() + header_h),
+            Pos2::new(panel.right() - 8.0, panel.top() + header_h),
+        ],
+        egui::Stroke::new(1.0, theme::DIVIDER),
+    );
+    cresp.clicked()
+}
+
+/// Threads side panel (channel header → Threads button): active and archived
+/// threads of the current channel (or its parent when inside a thread), plus
+/// a "New Thread" action.
+fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
+    let Some(channel_id) = app.store.selected_channel else {
+        return;
+    };
+    let parent = app
+        .store
+        .thread_parent(channel_id)
+        .unwrap_or(channel_id);
+    let panel = side_panel_rect(ui);
+    if side_panel_frame(ui, panel, "Threads", "threads-close") {
+        app.store.threads_open = false;
+    }
+    let header_h = 44.0;
+
+    // "New Thread" action right under the header.
+    let new_btn = Rect::from_min_size(
+        Pos2::new(panel.left() + 12.0, panel.top() + header_h + 10.0),
+        Vec2::new(panel.width() - 24.0, 32.0),
+    );
+    if theme::button(
+        ui,
+        new_btn,
+        "+  New Thread",
+        theme::c(0x4e5058),
+        theme::TEXT_BRIGHT,
+        4.0,
+        13.5,
+    ) {
+        app.open_new_thread(parent, None);
+    }
+
+    let list_rect = Rect::from_min_max(
+        Pos2::new(panel.left() + 8.0, new_btn.bottom() + 6.0),
+        Pos2::new(panel.right() - 8.0, panel.bottom() - 6.0),
+    );
+    let all = app.store.all_threads_of(parent);
+    let active: Vec<_> = all.iter().filter(|t| !t.is_archived()).cloned().collect();
+    let archived: Vec<_> = all.iter().filter(|t| t.is_archived()).cloned().collect();
+    let archived_loaded = app.store.demo || app.store.archived_loaded.contains(&parent);
+    let mut open: Option<u64> = None;
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("threads-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                ui.painter().text(
+                    Pos2::new(ui.min_rect().left() + 8.0, ui.cursor().min.y + 8.0),
+                    Align2::LEFT_CENTER,
+                    "ACTIVE THREADS",
+                    egui::FontId::proportional(11.0),
+                    theme::TEXT_MUTED,
+                );
+                ui.add_space(20.0);
+                if active.is_empty() {
+                    ui.painter().text(
+                        Pos2::new(ui.min_rect().left() + 8.0, ui.cursor().min.y + 6.0),
+                        Align2::LEFT_TOP,
+                        "No active threads",
+                        egui::FontId::proportional(12.5),
+                        theme::TEXT_FAINT,
+                    );
+                    ui.add_space(26.0);
+                } else {
+                    for th in &active {
+                        if thread_panel_row(app, ui, th) {
+                            open = Some(th.id);
+                        }
+                        ui.add_space(3.0);
+                    }
+                }
+                ui.add_space(8.0);
+                ui.painter().text(
+                    Pos2::new(ui.min_rect().left() + 8.0, ui.cursor().min.y + 8.0),
+                    Align2::LEFT_CENTER,
+                    "ARCHIVED THREADS",
+                    egui::FontId::proportional(11.0),
+                    theme::TEXT_MUTED,
+                );
+                ui.add_space(20.0);
+                if !archived_loaded {
+                    ui.painter().text(
+                        Pos2::new(ui.min_rect().left() + 8.0, ui.cursor().min.y + 6.0),
+                        Align2::LEFT_TOP,
+                        "Loading archived threads…",
+                        egui::FontId::proportional(12.5),
+                        theme::TEXT_FAINT,
+                    );
+                    ui.add_space(24.0);
+                } else if archived.is_empty() {
+                    ui.painter().text(
+                        Pos2::new(ui.min_rect().left() + 8.0, ui.cursor().min.y + 6.0),
+                        Align2::LEFT_TOP,
+                        "No archived threads",
+                        egui::FontId::proportional(12.5),
+                        theme::TEXT_FAINT,
+                    );
+                    ui.add_space(24.0);
+                } else {
+                    for th in &archived {
+                        if thread_panel_row(app, ui, th) {
+                            open = Some(th.id);
+                        }
+                        ui.add_space(3.0);
+                    }
+                }
+                ui.add_space(6.0);
+            });
+    });
+
+    if let Some(tid) = open {
+        app.open_thread(tid);
+    }
+}
+
+fn thread_panel_row(app: &AetherApp, ui: &mut egui::Ui, th: &aether_models::Channel) -> bool {
+    let width = ui.available_width();
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 52.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        theme::round_rect(ui.painter(), rect, 6.0, theme::c(0x393c41));
+    }
+    let unread = app.store.unread_channels.contains(&th.id);
+    let icon_r = Rect::from_center_size(
+        Pos2::new(rect.left() + 20.0, rect.center().y),
+        Vec2::splat(18.0),
+    );
+    draw(
+        ui.painter(),
+        Icon::Threads,
+        icon_r,
+        if unread { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
+        1.8,
+    );
+    let tx = rect.left() + 38.0;
+    let max_w = (rect.right() - 10.0 - tx).max(40.0);
+    theme::text_fit(
+        ui.painter(),
+        Pos2::new(tx, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        &th.display_name(),
+        13.5,
+        theme::TEXT_BRIGHT,
+        max_w,
+    );
+    let count = th.message_count();
+    let mut sub = format!("{} {}", count, if count == 1 { "message" } else { "messages" });
+    if let Some(m) = &th.thread_metadata {
+        if m.archived {
+            sub.push_str(" · Archived");
+        }
+    }
+    if let Some(mc) = th.member_count {
+        sub.push_str(&format!(" · {mc} {}", if mc == 1 { "member" } else { "members" }));
+    }
+    theme::text_fit(
+        ui.painter(),
+        Pos2::new(tx, rect.center().y + 9.0),
+        Align2::LEFT_CENTER,
+        &sub,
+        11.5,
+        theme::TEXT_MUTED,
+        max_w,
+    );
+    if unread {
+        ui.painter().circle_filled(
+            Pos2::new(rect.right() - 14.0, rect.center().y),
+            4.0,
+            Color32::WHITE,
+        );
+    }
+    resp.clicked()
+}
+
+/// Mentions inbox panel (channel header → Inbox button): recent messages that
+/// mention us across channels, newest first, click to jump to the message's
+/// channel.
+fn inbox_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
+    let panel = side_panel_rect(ui);
+    if side_panel_frame(ui, panel, "Mentions", "inbox-close") {
+        app.store.inbox_open = false;
+    }
+    let header_h = 44.0;
+    let list_rect = Rect::from_min_max(
+        Pos2::new(panel.left() + 8.0, panel.top() + header_h + 6.0),
+        Pos2::new(panel.right() - 8.0, panel.bottom() - 6.0),
+    );
+    let entries = app.store.mentions_inbox.clone();
+    let mut jump: Option<(Option<u64>, u64)> = None;
+
+    ui.scope_builder(egui::UiBuilder::new().max_rect(list_rect), |ui| {
+        egui::ScrollArea::vertical()
+            .id_salt("inbox-scroll")
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.add_space(6.0);
+                if entries.is_empty() {
+                    ui.add_space(24.0);
+                    let cx = ui.min_rect().left() + ui.available_width() / 2.0;
+                    ui.painter().text(
+                        Pos2::new(cx, ui.cursor().min.y),
+                        Align2::CENTER_CENTER,
+                        "No mentions yet",
+                        egui::FontId::proportional(14.5),
+                        theme::TEXT_NORMAL,
+                    );
+                    ui.add_space(22.0);
+                    ui.painter().text(
+                        Pos2::new(cx, ui.cursor().min.y),
+                        Align2::CENTER_CENTER,
+                        "When someone @mentions you, it will show up here.",
+                        egui::FontId::proportional(12.0),
+                        theme::TEXT_MUTED,
+                    );
+                    ui.add_space(24.0);
+                } else {
+                    for e in entries.iter().take(40) {
+                        if inbox_row(app, ui, e) {
+                            jump = Some((e.guild_id, e.message.channel_id));
+                        }
+                        ui.add_space(4.0);
+                    }
+                }
+                ui.add_space(6.0);
+            });
+    });
+
+    if let Some((guild, channel)) = jump {
+        app.store.inbox_open = false;
+        app.open_channel_in(guild, channel);
+    }
+}
+
+fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry) -> bool {
+    let m = &e.message;
+    let width = ui.available_width();
+    let text_w = (width - 64.0).max(60.0);
+    let snippet: String = {
+        let users = app.store.resolve_users_map();
+        let channels = app.store.resolve_channels_map();
+        let resolved = markdown::Resolve {
+            users: &users,
+            channels: &channels,
+            spoilers_revealed: &app.store.spoilers_revealed,
+            textures: None,
+        };
+        markdown::plain_text(&m.content, &resolved)
+            .chars()
+            .take(160)
+            .collect()
+    };
+    let galley = ui.painter().layout(
+        snippet,
+        egui::FontId::proportional(13.0),
+        theme::TEXT_NORMAL,
+        text_w,
+    );
+    let h = 40.0 + galley.size().y + 10.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        theme::round_rect(ui.painter(), rect, 6.0, theme::c(0x393c41));
+    }
+    let av = Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.top() + 10.0), Vec2::splat(32.0));
+    avatar(
+        ui.painter(),
+        av,
+        &app.textures,
+        &m.author,
+        Some(app.store.indicator_of(m.author.id)),
+        theme::c(0x2b2d31),
+    );
+    let tx = rect.left() + 50.0;
+    let ch_name = app
+        .store
+        .channels
+        .get(&m.channel_id)
+        .map(|c| {
+            if c.is_dm() {
+                format!("@{}", c.display_name())
+            } else {
+                format!("#{}", c.display_name())
+            }
+        })
+        .unwrap_or_else(|| "unknown channel".into());
+    let guild = e
+        .guild_id
+        .and_then(|gid| app.store.guilds.get(&gid))
+        .map(|g| g.name.clone());
+    let mut head = format!("{}  ·  {}", m.author.display_name(), ch_name);
+    if let Some(g) = guild {
+        head.push_str(&format!("  ·  {g}"));
+    }
+    theme::text_fit(
+        ui.painter(),
+        Pos2::new(tx, rect.top() + 18.0),
+        Align2::LEFT_CENTER,
+        &head,
+        12.5,
+        theme::TEXT_BRIGHT,
+        (rect.right() - 10.0 - tx).max(40.0),
+    );
+    let dt: DateTime<Local> = m.timestamp.into();
+    ui.painter().text(
+        Pos2::new(rect.right() - 10.0, rect.top() + 34.0),
+        Align2::RIGHT_CENTER,
+        dt.format("%m/%d %H:%M").to_string(),
+        egui::FontId::proportional(10.5),
+        theme::TEXT_FAINT,
+    );
+    ui.painter().galley(
+        Pos2::new(tx, rect.top() + 36.0),
+        galley,
+        theme::TEXT_NORMAL,
+    );
+    resp.clicked()
+}

@@ -1,0 +1,986 @@
+//! Thin async REST client for the endpoints Aether actually uses.
+
+use aether_models::{
+    AuthSession, Channel, HarvestStatus, Message, Relationship, SafetyHub, User, UserProfile,
+};
+use aether_common::endpoints::{self, API_BASE};
+pub use aether_common::events::PageAnswer;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::sync::RwLock;
+
+pub use base64::Engine as _;
+
+pub struct RestClient {
+    http: reqwest::Client,
+    token: RwLock<Option<String>>,
+}
+
+#[derive(Debug)]
+pub enum LoginOutcome {
+    Token(String),
+    MfaRequired { ticket: String },
+    Failed(String),
+}
+
+#[derive(Deserialize)]
+struct LoginResp {
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    mfa: bool,
+    #[serde(default)]
+    ticket: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+impl RestClient {
+    pub fn new() -> Self {
+        // Match the official Discord web/desktop client's request fingerprint:
+        // a browser User-Agent plus Discord's own client headers. Without
+        // these, user-token requests to message/member endpoints come back as
+        // 50001 Missing Access (and repeated calls can get the token reset).
+        use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+        let mut headers = HeaderMap::new();
+        let mut add = |name: &'static str, value: &str| {
+            if let Ok(v) = HeaderValue::from_str(value) {
+                headers.insert(HeaderName::from_static(name), v);
+            }
+        };
+        add("user-agent", endpoints::USER_AGENT);
+        add("x-super-properties", &endpoints::super_properties());
+        add("x-installation-id", endpoints::installation_id());
+        add("x-discord-locale", "en-US");
+        add("x-discord-timezone", endpoints::local_timezone());
+        add("x-debug-options", "bugReporterEnabled");
+        add("accept", "*/*");
+        add("accept-language", "en-US,en;q=0.9");
+        add("referer", "https://discord.com/channels/@me");
+        // Chrome client hints, consistent with USER_AGENT / BROWSER_VERSION.
+        add("sec-ch-ua", &endpoints::sec_ch_ua());
+        add("sec-ch-ua-mobile", "?0");
+        add("sec-ch-ua-platform", "\"Windows\"");
+        add("priority", "u=1, i");
+        let http = reqwest::Client::builder()
+            .default_headers(headers)
+            .build()
+            .expect("failed to build http client");
+        Self {
+            http,
+            token: RwLock::new(None),
+        }
+    }
+
+    /// Send a request, waiting out a single HTTP 429 (Retry-After) instead of
+    /// surfacing an error the user might retry by hand (repeat requests are
+    /// what trip Discord's anti-abuse limits).
+    async fn send_with_retry(rb: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+        let backup = rb.try_clone();
+        let resp = rb.send().await.map_err(|e| e.to_string())?;
+        if resp.status().as_u16() == 429 {
+            let wait = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<f32>().ok())
+                .unwrap_or(1.0)
+                .clamp(0.2, 10.0);
+            tracing::warn!("rate limited (429); retrying once after {wait:.1}s");
+            tokio::time::sleep(std::time::Duration::from_secs_f32(wait)).await;
+            if let Some(rb) = backup {
+                return rb.send().await.map_err(|e| e.to_string());
+            }
+        }
+        Ok(resp)
+    }
+
+    pub fn set_token(&self, token: Option<String>) {
+        *self.token.write().unwrap() = token;
+    }
+
+    fn authed(&self, method: reqwest::Method, path: &str) -> reqwest::RequestBuilder {
+        let url = format!("{API_BASE}{path}");
+        let rb = self.http.request(method, url);
+        match self.token.read().unwrap().as_deref() {
+            Some(t) => rb.header("Authorization", t),
+            None => rb,
+        }
+    }
+
+    pub async fn get_json(&self, path: &str) -> Result<Value, String> {
+        let resp = Self::send_with_retry(self.authed(reqwest::Method::GET, path)).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("GET {path} failed: {e}");
+        }
+        result
+    }
+
+    pub async fn post_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.post_json_ctx(path, body, None).await
+    }
+
+    /// POST with an optional `X-Context-Properties` location (the official
+    /// client tells anti-abuse where an action was started from).
+    pub async fn post_json_ctx(
+        &self,
+        path: &str,
+        body: &Value,
+        ctx_location: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut rb = self
+            .authed(reqwest::Method::POST, path)
+            .header("Origin", endpoints::ORIGIN)
+            .json(body);
+        if let Some(loc) = ctx_location {
+            rb = rb.header("X-Context-Properties", endpoints::context_properties(loc));
+        }
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("POST {path} failed: {e}");
+        }
+        result
+    }
+
+    pub async fn put_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        self.put_json_ctx(path, body, None).await
+    }
+
+    pub async fn put_json_ctx(
+        &self,
+        path: &str,
+        body: &Value,
+        ctx_location: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut rb = self
+            .authed(reqwest::Method::PUT, path)
+            .header("Origin", endpoints::ORIGIN)
+            .json(body);
+        if let Some(loc) = ctx_location {
+            rb = rb.header("X-Context-Properties", endpoints::context_properties(loc));
+        }
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("PUT {path} failed: {e}");
+        }
+        result
+    }
+
+    /// PUT with no request body (reactions: `PUT .../reactions/{emoji}/@me`).
+    pub async fn put_empty(&self, path: &str) -> Result<Value, String> {
+        let rb = self
+            .authed(reqwest::Method::PUT, path)
+            .header("Origin", endpoints::ORIGIN);
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("PUT {path} failed: {e}");
+        }
+        result
+    }
+
+    /// PATCH with a JSON body (account edits: `PATCH /users/@me`).
+    pub async fn patch_json(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let rb = self
+            .authed(reqwest::Method::PATCH, path)
+            .header("Origin", endpoints::ORIGIN)
+            .json(body);
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("PATCH {path} failed: {e}");
+        }
+        result
+    }
+
+    /// `GET /safety-hub/@me` — Account Standing.
+    pub async fn account_standing(&self) -> Result<SafetyHub, String> {
+        let v = self.get_json("/safety-hub/@me").await?;
+        serde_json::from_value(v).map_err(|e| format!("bad standing payload: {e}"))
+    }
+
+    /// `GET /auth/sessions` — logged-in devices.
+    pub async fn auth_sessions(&self) -> Result<Vec<AuthSession>, String> {
+        let v = self.get_json("/auth/sessions").await?;
+        let sessions = v.get("user_sessions").cloned().unwrap_or(Value::Array(vec![]));
+        serde_json::from_value(sessions).map_err(|e| format!("bad sessions payload: {e}"))
+    }
+
+    /// `POST /auth/sessions/logout` with `{session_id_hashes}`.
+    pub async fn logout_sessions(&self, hashes: &[String]) -> Result<(), String> {
+        if hashes.is_empty() {
+            return Ok(());
+        }
+        self.post_json(
+            "/auth/sessions/logout",
+            &json!({ "session_id_hashes": hashes }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// `PATCH /users/@me` — returns the updated user and a replacement token
+    /// when Discord rotates it (password / email changes).
+    pub async fn update_account(
+        &self,
+        body: &Value,
+    ) -> Result<(User, Option<String>), String> {
+        let mut v = self.patch_json("/users/@me", body).await?;
+        let token = v
+            .get("token")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if let Some(obj) = v.as_object_mut() {
+            obj.remove("token");
+        }
+        let user: User = serde_json::from_value(v).map_err(|e| format!("bad user payload: {e}"))?;
+        Ok((user, token))
+    }
+
+    /// `PUT /users/@me/email` — send the email-change verification code to
+    /// the current email address.
+    pub async fn send_email_code(&self) -> Result<(), String> {
+        self.put_json("/users/@me/email", &json!({})).await.map(|_| ())
+    }
+
+    /// `POST /users/@me/email/verify-code` — exchange the code for an email
+    /// token.
+    pub async fn verify_email_code(&self, code: &str) -> Result<String, String> {
+        let v = self
+            .post_json("/users/@me/email/verify-code", &json!({ "code": code }))
+            .await?;
+        v.get("token")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| "Discord did not return an email token".to_string())
+    }
+
+    /// `POST /users/@me/disable` or `/users/@me/delete` with the password.
+    pub async fn remove_account(&self, password: &str, delete: bool) -> Result<(), String> {
+        let path = if delete {
+            "/users/@me/delete"
+        } else {
+            "/users/@me/disable"
+        };
+        self.post_json(path, &json!({ "password": password }))
+            .await
+            .map(|_| ())
+    }
+
+    /// `GET /users/@me/harvest` — current data-export status.
+    pub async fn harvest_status(&self) -> Result<HarvestStatus, String> {
+        let v = self.get_json("/users/@me/harvest").await?;
+        serde_json::from_value(v).map_err(|e| format!("bad harvest payload: {e}"))
+    }
+
+    /// `POST /users/@me/harvest` — request a new data export.
+    pub async fn request_harvest(&self, backends: &[String]) -> Result<HarvestStatus, String> {
+        let v = self
+            .post_json("/users/@me/harvest", &json!({ "backends": backends }))
+            .await?;
+        serde_json::from_value(v).map_err(|e| format!("bad harvest payload: {e}"))
+    }
+
+    pub async fn delete(&self, path: &str) -> Result<Value, String> {
+        self.delete_ctx(path, None).await
+    }
+
+    pub async fn delete_ctx(&self, path: &str, ctx_location: Option<&str>) -> Result<Value, String> {
+        let mut rb = self
+            .authed(reqwest::Method::DELETE, path)
+            .header("Origin", endpoints::ORIGIN);
+        if let Some(loc) = ctx_location {
+            rb = rb.header("X-Context-Properties", endpoints::context_properties(loc));
+        }
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("DELETE {path} failed: {e}");
+        }
+        result
+    }
+
+    /// `POST /auth/login` — email/phone + password.
+    pub async fn login(&self, login: &str, password: &str) -> Result<LoginOutcome, String> {
+        #[derive(Serialize)]
+        struct LoginReq<'a> {
+            login: &'a str,
+            password: &'a str,
+            undelete: bool,
+            login_source: Option<String>,
+            gift_code_sku_id: Option<String>,
+        }
+        let resp = self
+            .http
+            .post(format!("{API_BASE}/auth/login"))
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", endpoints::WEB_LOGIN_URL)
+            .json(&LoginReq {
+                login,
+                password,
+                undelete: false,
+                login_source: None,
+                gift_code_sku_id: None,
+            })
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+
+        if status.is_success() {
+            let parsed: LoginResp =
+                serde_json::from_value(body.clone()).map_err(|e| format!("bad login payload: {e}"))?;
+            if let Some(t) = parsed.token {
+                return Ok(LoginOutcome::Token(t));
+            }
+            return Ok(LoginOutcome::Failed(
+                "Login succeeded but no token was returned".into(),
+            ));
+        }
+
+        // mfa_required comes back as a 400 with `mfa: true` + a ticket
+        let parsed: LoginResp = serde_json::from_value(body.clone()).unwrap_or(LoginResp {
+            token: None,
+            mfa: false,
+            ticket: None,
+            message: None,
+        });
+        if parsed.mfa {
+            if let Some(ticket) = parsed.ticket {
+                return Ok(LoginOutcome::MfaRequired { ticket });
+            }
+        }
+        if let Some(msg) = parsed.message {
+            return Ok(LoginOutcome::Failed(msg));
+        }
+        Ok(LoginOutcome::Failed(
+            format!("Login failed (HTTP {status})"),
+        ))
+    }
+
+    /// `POST /auth/mfa/totp`.
+    pub async fn totp(&self, code: &str, ticket: &str) -> Result<String, String> {
+        let resp = self
+            .http
+            .post(format!("{API_BASE}/auth/mfa/totp"))
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", endpoints::WEB_LOGIN_URL)
+            .json(&json!({ "code": code, "ticket": ticket, "login_source": null }))
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        let body = error_for_status(resp).await?;
+        body["token"]
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| "mfa response did not contain a token".into())
+    }
+
+    pub async fn messages(
+        &self,
+        channel_id: u64,
+        before: Option<u64>,
+        limit: u32,
+    ) -> Result<Vec<Message>, String> {
+        let mut path = format!("/channels/{channel_id}/messages?limit={limit}");
+        if let Some(b) = before {
+            path.push_str(&format!("&before={b}"));
+        }
+        let body = self.get_json(&path).await?;
+        serde_json::from_value(body).map_err(|e| format!("bad messages payload: {e}"))
+    }
+
+    pub async fn send_message(
+        &self,
+        channel_id: u64,
+        content: &str,
+        reply_to: Option<u64>,
+    ) -> Result<Message, String> {
+        // Discord's `nonce` is echoed back in MESSAGE_CREATE and must be at
+        // most 25 characters. A nanosecond timestamp is 19 digits, so it fits;
+        // the old `aether-<nanos>` prefix pushed it to 26 and every send was
+        // rejected with 50035 "Invalid Form Body".
+        let nonce = chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or(0)
+            .to_string();
+        let mut payload = json!({ "content": content, "nonce": nonce, "tts": false });
+        if let Some(reply_id) = reply_to {
+            // Same shape the official client sends for replies.
+            payload["message_reference"] = json!({
+                "message_id": reply_id.to_string(),
+                "channel_id": channel_id.to_string(),
+                "fail_if_not_exists": false,
+            });
+        }
+        let body = self
+            .post_json(&format!("/channels/{channel_id}/messages"), &payload)
+            .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
+    }
+
+    /// Delete a message (own messages in guilds/DMs).
+    pub async fn delete_message(&self, channel_id: u64, message_id: u64) -> Result<(), String> {
+        self.delete(&format!("/channels/{channel_id}/messages/{message_id}"))
+            .await
+            .map(|_| ())
+    }
+
+    /// Send a sticker message (`POST /channels/{id}/messages` with
+    /// `sticker_ids` — the same payload the official client sends).
+    pub async fn send_sticker(&self, channel_id: u64, sticker_id: &str) -> Result<Message, String> {
+        let nonce = chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or(0)
+            .to_string();
+        let payload = json!({
+            "sticker_ids": [sticker_id],
+            "nonce": nonce,
+            "tts": false,
+        });
+        let body = self
+            .post_json(&format!("/channels/{channel_id}/messages"), &payload)
+            .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
+    }
+
+    /// Trending GIFs (`GET /gifs/trending-gifs`) — the exact query the
+    /// official client sends (`media_format`, `locale`, `limit`).
+    pub async fn gif_trending(&self, limit: u32) -> Result<Vec<aether_common::events::GifItem>, String> {
+        let path = format!(
+            "{}?media_format=webm&locale=en-US&limit={limit}",
+            endpoints::GIFS_TRENDING_GIFS
+        );
+        let rb = self.authed(reqwest::Method::GET, &path);
+        let resp = Self::send_with_retry(rb).await?;
+        let body = error_for_status(resp).await?;
+        parse_gif_items(body)
+    }
+
+    /// Search GIFs (`GET /gifs/search`).
+    pub async fn gif_search(
+        &self,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<aether_common::events::GifItem>, String> {
+        let path = format!(
+            "{}?q={}&media_format=webm&locale=en-US&limit={limit}",
+            endpoints::GIFS_SEARCH,
+            query_encode(query)
+        );
+        let rb = self.authed(reqwest::Method::GET, &path);
+        let resp = Self::send_with_retry(rb).await?;
+        let body = error_for_status(resp).await?;
+        parse_gif_items(body)
+    }
+
+    /// Report a selected GIF (`POST /gifs/select`), matching the official
+    /// client's `{id, q}` body. Fire-and-forget; errors only logged.
+    pub async fn gif_select(&self, id: &str, q: &str) -> Result<(), String> {
+        let rb = self
+            .authed(reqwest::Method::POST, endpoints::GIFS_SELECT)
+            .header("Origin", endpoints::ORIGIN)
+            .json(&json!({ "id": id, "q": q }));
+        let resp = Self::send_with_retry(rb).await?;
+        error_for_status(resp).await.map(|_| ())
+    }
+
+    /// Create a thread. With `message_id` the thread is started from that
+    /// message (`POST /channels/{c}/messages/{m}/threads`), otherwise a
+    /// standalone public thread is created (`POST /channels/{c}/threads`,
+    /// type 11, 1 day auto-archive — the same calls the official client makes).
+    pub async fn create_thread(
+        &self,
+        channel_id: u64,
+        message_id: Option<u64>,
+        name: &str,
+    ) -> Result<Channel, String> {
+        let (path, payload) = match message_id {
+            Some(mid) => (
+                format!("/channels/{channel_id}/messages/{mid}/threads"),
+                json!({ "name": name, "auto_archive_duration": 1440 }),
+            ),
+            None => (
+                format!("/channels/{channel_id}/threads"),
+                json!({ "name": name, "type": 11, "auto_archive_duration": 1440, "invitable": false }),
+            ),
+        };
+        let body = self.post_json(&path, &payload).await?;
+        serde_json::from_value(body).map_err(|e| format!("bad thread payload: {e}"))
+    }
+
+    /// Join a thread so it appears in the sidebar / gets push events:
+    /// `PUT /channels/{thread_id}/thread-members/@me` (204 No Content).
+    pub async fn join_thread(&self, thread_id: u64) -> Result<(), String> {
+        self.put_empty(&format!("/channels/{thread_id}/thread-members/@me"))
+            .await
+            .map(|_| ())
+    }
+
+    /// Archived public threads of a channel
+    /// (`GET /channels/{id}/threads/archived/public`).
+    pub async fn archived_threads(&self, channel_id: u64) -> Result<(Vec<Channel>, bool), String> {
+        let body = self
+            .get_json(&format!("/channels/{channel_id}/threads/archived/public?limit=50"))
+            .await?;
+        let threads: Vec<Channel> = serde_json::from_value(body["threads"].clone())
+            .map_err(|e| format!("bad archived threads payload: {e}"))?;
+        let has_more = body["has_more"].as_bool().unwrap_or(false);
+        Ok((threads, has_more))
+    }
+
+    pub async fn add_reaction(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        emoji: &str,
+    ) -> Result<(), String> {
+        self.put_empty(&format!(
+            "/channels/{channel_id}/messages/{message_id}/reactions/{}/@me",
+            encode_emoji(emoji)
+        ))
+        .await
+        .map(|_| ())
+    }
+
+    pub async fn remove_reaction(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        emoji: &str,
+    ) -> Result<(), String> {
+        self.delete(&format!(
+            "/channels/{channel_id}/messages/{message_id}/reactions/{}/@me",
+            encode_emoji(emoji)
+        ))
+        .await
+        .map(|_| ())
+    }
+
+    /// Friend / blocked / pending-request list.
+    pub async fn relationships(&self) -> Result<Vec<Relationship>, String> {
+        let body = self.get_json("/users/@me/relationships").await?;
+        serde_json::from_value(body).map_err(|e| format!("bad relationships payload: {e}"))
+    }
+
+    /// Send a friend request by username (`POST /users/@me/relationships`).
+    /// Sent with `X-Context-Properties: {"location":"Add Friend"}` exactly
+    /// like the official Add Friend form.
+    pub async fn add_friend(&self, username: &str) -> Result<(), String> {
+        self.post_json_ctx(
+            "/users/@me/relationships",
+            &json!({ "username": username, "discriminator": Value::Null }),
+            Some("Add Friend"),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Accept an incoming friend request (`PUT /users/@me/relationships/{id}`).
+    pub async fn accept_friend(&self, user_id: u64) -> Result<(), String> {
+        self.put_json_ctx(
+            &format!("/users/@me/relationships/{user_id}"),
+            &json!({ "confirm_stranger_request": true }),
+            Some("Friends"),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Remove a friend / cancel or ignore a request / unblock.
+    pub async fn remove_relationship(&self, user_id: u64) -> Result<(), String> {
+        self.delete_ctx(
+            &format!("/users/@me/relationships/{user_id}"),
+            Some("Friends"),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// Open (create or fetch) the DM channel with a user.
+    pub async fn open_dm(&self, user_id: u64) -> Result<Channel, String> {
+        let body = self
+            .post_json(
+                "/users/@me/channels",
+                &json!({ "recipient_id": user_id.to_string() }),
+            )
+            .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad dm payload: {e}"))
+    }
+
+    pub async fn pins(&self, channel_id: u64) -> Result<Vec<Message>, String> {
+        let body = self.get_json(&format!("/channels/{channel_id}/pins")).await?;
+        serde_json::from_value(body).map_err(|e| format!("bad pins payload: {e}"))
+    }
+
+    /// Full user profile (bio, pronouns, banner, mutuals, connections) — the
+    /// same endpoint the official client calls when opening a profile.
+    pub async fn user_profile(
+        &self,
+        user_id: u64,
+        guild_id: Option<u64>,
+    ) -> Result<UserProfile, String> {
+        let mut path = format!(
+            "/users/{user_id}/profile?with_mutual_guilds=true&with_mutual_friends=true&with_mutual_friends_count=true"
+        );
+        if let Some(gid) = guild_id {
+            path.push_str(&format!("&guild_id={gid}"));
+        }
+        let body = self.get_json(&path).await?;
+        serde_json::from_value(body).map_err(|e| format!("bad profile payload: {e}"))
+    }
+
+    /// Accept an invite (`POST /invites/{code}`); returns the guild name.
+    pub async fn join_invite(&self, code: &str) -> Result<String, String> {
+        let body = self
+            .post_json_ctx(&format!("/invites/{code}"), &json!({}), Some("Join Guild"))
+            .await?;
+        Ok(body["guild"]["name"].as_str().unwrap_or("the server").to_string())
+    }
+
+    pub async fn dm_channels(&self) -> Result<Vec<Channel>, String> {
+        let body = self.get_json("/users/@me/channels").await?;
+        serde_json::from_value(body).map_err(|e| format!("bad dm payload: {e}"))
+    }
+
+    /// Relay one request from the embedded login page to Discord's API as the
+    /// client itself (RustCord's `page_request`): one connection, one identity,
+    /// the page's own headers on top. Only `https://discord.com/api/vN/...`
+    /// is ever allowed.
+    ///
+    /// Returns the answer to give the page (with a sign-in's `token` field
+    /// stripped, since the token goes to the client, never the page) together
+    /// with the token itself when the answer carried one.
+    pub async fn page_request(
+        &self,
+        method: &str,
+        url: &str,
+        headers: &[(String, String)],
+        body: Option<&str>,
+    ) -> Result<(PageAnswer, Option<String>), String> {
+        let target = discord_api_url(url).ok_or_else(|| "not a Discord API address".to_string())?;
+
+        let method = reqwest::Method::from_bytes(method.to_ascii_uppercase().as_bytes())
+            .map_err(|_| format!("bad method {method}"))?;
+
+        let mut builder = self
+            .http
+            .request(method, target.as_str())
+            .header("Origin", endpoints::ORIGIN)
+            .header("X-Discord-Locale", "en-US")
+            .header("X-Discord-Timezone", "Etc/UTC");
+        for (name, value) in headers {
+            let lower = name.to_ascii_lowercase();
+            if lower == "authorization" {
+                // The page never sends a login: it would change hands.
+                continue;
+            }
+            if lower.starts_with("sec-")
+                || lower.starts_with("proxy-")
+                || matches!(
+                    lower.as_str(),
+                    "host"
+                        | "connection"
+                        | "content-length"
+                        | "cookie"
+                        | "user-agent"
+                        | "origin"
+                        | "referer"
+                        | "accept-encoding"
+                        | "accept-language"
+                        | "accept-charset"
+                        | "te"
+                        | "trailer"
+                        | "transfer-encoding"
+                        | "upgrade"
+                        | "via"
+                        | "keep-alive"
+                        | "expect"
+                        | "date"
+                        | "dnt"
+                        | "priority"
+                        | "access-control-request-headers"
+                        | "access-control-request-method"
+                        | "x-super-properties"
+                )
+            {
+                continue;
+            }
+            builder = builder.header(name.as_str(), value.as_str());
+        }
+        if let Some(body) = body {
+            builder = builder.header("Content-Type", "application/json");
+            builder = builder.body(body.to_string());
+        }
+
+        let resp = builder.send().await.map_err(|e| e.to_string())?;
+        let status = resp.status();
+        let status_text = status
+            .canonical_reason()
+            .unwrap_or("")
+            .to_string();
+
+        let mut out_headers: Vec<(String, String)> = Vec::new();
+        for (name, value) in resp.headers() {
+            let name = name.as_str().to_ascii_lowercase();
+            if matches!(name.as_str(), "set-cookie" | "set-cookie2" | "content-encoding" | "content-length" | "transfer-encoding") {
+                continue;
+            }
+            if let Ok(v) = value.to_str() {
+                out_headers.push((name, v.to_string()));
+            }
+        }
+
+        let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
+        let (body, base64, token) = match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => {
+                let token = extract_token(&text);
+                let stripped = match token {
+                    Some(_) => strip_token(&text),
+                    None => text,
+                };
+                (stripped, false, token)
+            }
+            Err(_) => (
+                base64::engine::general_purpose::STANDARD.encode(&bytes),
+                true,
+                None,
+            ),
+        };
+
+        Ok((
+            PageAnswer {
+                id: String::new(),
+                error: false,
+                held: false,
+                status: status.as_u16(),
+                status_text,
+                headers: out_headers,
+                body,
+                base64,
+            },
+            token,
+        ))
+    }
+}
+
+/// Strict Discord API address check: `https://discord.com/api/v<digits>/...`.
+fn discord_api_url(url: &str) -> Option<String> {
+    let u = reqwest::Url::parse(url).ok()?;
+    let version = u.path().strip_prefix("/api/v")?;
+    let digits = version.find('/')?;
+    let plain = u.scheme() == "https"
+        && u.host_str() == Some("discord.com")
+        && u.port().is_none()
+        && u.username().is_empty()
+        && u.password().is_none();
+    (plain && digits > 0 && version[..digits].bytes().all(|b| b.is_ascii_digit())).then(
+        || u.to_string(),
+    )
+}
+
+/// The token a sign-in answer carries (only from sign-in routes).
+fn extract_token(body: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    let token = v.get("token")?.as_str()?;
+    (16..=2048).contains(&token.len())
+        .then(|| token.to_string())
+        .filter(|t| !t.contains(char::is_whitespace))
+}
+
+/// Remove the token from a sign-in answer before the page sees it.
+fn strip_token(body: &str) -> String {
+    match serde_json::from_str::<Value>(body) {
+        Ok(Value::Object(mut map)) => {
+            map.remove("token");
+            Value::Object(map).to_string()
+        }
+        _ => body.to_string(),
+    }
+}
+
+impl Default for RestClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Percent-encode an emoji for the reactions route: unicode emojis become
+/// UTF-8 percent-encoded, custom `name:id` emojis keep letters/digits/`:`.
+fn encode_emoji(emoji: &str) -> String {
+    let mut out = String::new();
+    for b in emoji.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b':' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// RFC 3986 query-component encoding (unreserved characters pass through).
+fn query_encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.as_bytes() {
+        match *b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(*b as char)
+            }
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+#[derive(Deserialize)]
+struct GifApiItem {
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    url: String,
+    #[serde(default)]
+    gif_src: String,
+    #[serde(default)]
+    src: String,
+    #[serde(default)]
+    width: u32,
+    #[serde(default)]
+    height: u32,
+    #[serde(default)]
+    title: String,
+}
+
+/// Ensure a media URL from the GIF API is absolute (`reqwest` needs a scheme;
+/// the official client strips `https:` for `<img>`/`<video>` tags).
+fn absolute_media_url(u: String) -> String {
+    if u.starts_with("//") {
+        format!("https:{u}")
+    } else {
+        u
+    }
+}
+
+/// Parse the official `{width, height, src, gif_src, url, id, title}` GIF
+/// array. With `media_format=webm`, `src` is the `.webm` video and `gif_src`
+/// is the animated `.webp` still used by Aether's image decoder.
+fn parse_gif_items(body: Value) -> Result<Vec<aether_common::events::GifItem>, String> {
+    let raw: Vec<GifApiItem> =
+        serde_json::from_value(body).map_err(|e| format!("bad gifs payload: {e}"))?;
+    Ok(raw
+        .into_iter()
+        .map(|g| aether_common::events::GifItem {
+            id: g.id,
+            url: g.url,
+            gif_src: absolute_media_url(g.gif_src),
+            src: absolute_media_url(g.src),
+            width: g.width,
+            height: g.height,
+            title: g.title,
+        })
+        .collect())
+}
+
+async fn error_for_status(resp: reqwest::Response) -> Result<Value, String> {
+    let status = resp.status();
+    let body: Value = resp.json().await.unwrap_or(Value::Null);
+    if status.is_success() {
+        Ok(body)
+    } else {
+        let msg = body["message"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        // Discord puts the useful part in `errors` (e.g. which field failed
+        // validation and why), so surface it instead of a bare "Invalid Form
+        // Body".
+        let details = discord_error_details(&body);
+        if details.is_empty() {
+            Err(msg)
+        } else {
+            Err(format!("{msg} ({})", details.join("; ")))
+        }
+    }
+}
+
+/// Flatten a Discord validation-error body into `field: reason` strings.
+///
+/// Shape: `{"errors": {"nonce": {"_errors": [{"message": "..."}]}}}`.
+fn discord_error_details(body: &Value) -> Vec<String> {
+    fn walk(prefix: &str, v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(errs) = map.get("_errors").and_then(Value::as_array) {
+                    for e in errs {
+                        if let Some(msg) = e.get("message").and_then(Value::as_str) {
+                            let label = if prefix.is_empty() { "body" } else { prefix };
+                            out.push(format!("{label}: {msg}"));
+                        }
+                    }
+                }
+                for (k, child) in map {
+                    if k == "_errors" {
+                        continue;
+                    }
+                    let next = if prefix.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{prefix}.{k}")
+                    };
+                    walk(&next, child, out);
+                }
+            }
+            Value::Array(items) => {
+                for (i, child) in items.iter().enumerate() {
+                    walk(&format!("{prefix}[{i}]"), child, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk("", &body["errors"], &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_gif_items_reads_title_and_normalizes_urls() {
+        // Shape observed from the live `/gifs/trending-gifs?media_format=webm`
+        // response: `src` is the .webm video, `gif_src` the animated .webp.
+        let body = json!([{
+            "id": "costco-hotdog-2",
+            "title": "Costco Hotdog Rocket Launch",
+            "url": "https://klipy.com/gifs/costco-hotdog-2",
+            "src": "//static.klipy.com/ii/abc/jvaoiq.webm",
+            "gif_src": "https://static.klipy.com/ii/abc/jvaoiq.webp",
+            "width": 480,
+            "height": 270
+        }]);
+        let items = parse_gif_items(body).expect("parse");
+        assert_eq!(items.len(), 1);
+        let g = &items[0];
+        assert_eq!(g.id, "costco-hotdog-2");
+        assert_eq!(g.title, "Costco Hotdog Rocket Launch");
+        assert_eq!(g.url, "https://klipy.com/gifs/costco-hotdog-2");
+        assert_eq!(g.src, "https://static.klipy.com/ii/abc/jvaoiq.webm");
+        assert_eq!(g.gif_src, "https://static.klipy.com/ii/abc/jvaoiq.webp");
+        assert_eq!((g.width, g.height), (480, 270));
+    }
+
+    #[test]
+    fn query_encode_escapes_reserved_characters() {
+        assert_eq!(query_encode("rocket launch"), "rocket%20launch");
+        assert_eq!(query_encode("a&b=c/d"), "a%26b%3Dc%2Fd");
+        assert_eq!(query_encode("happy-dog_1.png~"), "happy-dog_1.png~");
+    }
+}

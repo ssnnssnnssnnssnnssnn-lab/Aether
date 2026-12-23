@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/aether",
+    "crates/aether-models",
+    "crates/aether-common",
+    "crates/aether-cache",
+    "crates/aether-net",
+    "crates/aether-auth",
+    "crates/aether-ui",
+]
+
+[workspace.package]
+edition = "2021"
+version = "0.1.0"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "http2"] }
+moka = { version = "0.12", features = ["future"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+flume = { version = "0.12", features = ["async"] }
+keyring = { version = "4", features = ["v1"] }
+eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow"] }
+egui = "0.32.3"
+wry = "0.58"
+tao = "0.38"
+qrcode = "0.15"
+p256 = { version = "0.14", features = ["ecdh", "pkcs8", "getrandom"] }
+hkdf = "0.13"
+sha2 = "0.11"
+aes-gcm = "0.11"
+webauthn-authenticator-rs = { version = "0.6", features = ["win10"] }
+webauthn-rs-proto = "0.6"
+chrono = { version = "0.4", features = ["serde"] }
+iana-time-zone = "0.1"
+indexmap = "2"
+base64 = "0.23"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
+
+aether-models = { path = "crates/aether-models" }
+aether-common = { path = "crates/aether-common" }
+aether-cache = { path = "crates/aether-cache" }
+aether-net = { path = "crates/aether-net" }
+aether-auth = { path = "crates/aether-auth" }
+aether-ui = { path = "crates/aether-ui" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"

@@ -1,0 +1,11 @@
+[package]
+name = "aether-cache"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+egui = { workspace = true }
+image = { workspace = true }
+moka = { workspace = true }
+reqwest = { workspace = true }
+tokio = { workspace = true }
