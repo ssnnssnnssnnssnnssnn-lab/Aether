@@ -301,6 +301,66 @@ fn handle_command(
             });
         }
 
+        Command::EditMessage {
+            channel_id,
+            message_id,
+            content,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                match rest.edit_message(channel_id, message_id, &content).await {
+                    Ok(m) => {
+                        let _ = ev.send(UiEvent::MessageUpdated(m));
+                    }
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::Toast {
+                            kind: ToastKind::Error,
+                            text: e,
+                        });
+                    }
+                }
+            });
+        }
+
+        Command::LoadMessagesAround {
+            channel_id,
+            message_id,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let result = rest.messages_around(channel_id, message_id).await;
+                let _ = ev.send(UiEvent::MessagesAround { channel_id, result });
+            });
+        }
+
+        Command::SetPinned {
+            channel_id,
+            message_id,
+            pinned,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                match rest.set_pinned(channel_id, message_id, pinned).await {
+                    Ok(()) => {
+                        let _ = ev.send(UiEvent::MessagePinned {
+                            channel_id,
+                            message_id,
+                            pinned,
+                        });
+                    }
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::Toast {
+                            kind: ToastKind::Error,
+                            text: e,
+                        });
+                    }
+                }
+            });
+        }
+
         Command::LoadRelationships => {
             let rest = rest.clone();
             let ev = ev.clone();

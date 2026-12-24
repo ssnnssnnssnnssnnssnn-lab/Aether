@@ -36,6 +36,18 @@ pub enum UiEvent {
         channel_id: u64,
         message_id: u64,
     },
+    /// Result of fetching a window of messages around a target
+    /// (`GET /channels/{id}/messages?around={mid}`) for reply-reference jumps.
+    MessagesAround {
+        channel_id: u64,
+        result: Result<Vec<Message>, String>,
+    },
+    /// A pin/unpin request succeeded (`PUT/DELETE /channels/{id}/pins/{mid}`).
+    MessagePinned {
+        channel_id: u64,
+        message_id: u64,
+        pinned: bool,
+    },
     Typing {
         channel_id: u64,
         user_id: u64,
@@ -294,6 +306,24 @@ pub enum Command {
     DeleteMessage {
         channel_id: u64,
         message_id: u64,
+    },
+    /// Edit one of our own messages (`PATCH /channels/{id}/messages/{mid}`).
+    EditMessage {
+        channel_id: u64,
+        message_id: u64,
+        content: String,
+    },
+    /// Fetch messages around a specific message id (reply-reference jump when
+    /// the original is not in the currently loaded window).
+    LoadMessagesAround {
+        channel_id: u64,
+        message_id: u64,
+    },
+    /// Pin/unpin a message (`PUT`/`DELETE /channels/{id}/pins/{mid}`).
+    SetPinned {
+        channel_id: u64,
+        message_id: u64,
+        pinned: bool,
     },
     /// Ask the gateway (op 8) for guild members. `limit` 0 = all members
     /// (used for smaller guilds), otherwise the number of members to request.

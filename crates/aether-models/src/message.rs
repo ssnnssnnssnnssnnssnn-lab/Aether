@@ -123,7 +123,7 @@ impl ReactionEmoji {
     pub fn image_url(&self) -> Option<String> {
         let id = self.id?;
         let ext = if self.animated { "gif" } else { "png" };
-        Some(format!("https://cdn.discordapp.com/emojis/{id}.{ext}?size=32"))
+        Some(format!("https://cdn.discordapp.com/emojis/{id}.{ext}?size=64"))
     }
 }
 

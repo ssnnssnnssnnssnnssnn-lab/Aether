@@ -461,6 +461,49 @@ impl RestClient {
             .map(|_| ())
     }
 
+    /// Edit one of our own messages (`PATCH /channels/{id}/messages/{mid}`).
+    pub async fn edit_message(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        content: &str,
+    ) -> Result<Message, String> {
+        let body = self
+            .patch_json(
+                &format!("/channels/{channel_id}/messages/{message_id}"),
+                &json!({ "content": content }),
+            )
+            .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
+    }
+
+    /// Messages around a specific message id (official jump-to-message uses
+    /// `around=<id>&limit=50`).
+    pub async fn messages_around(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+    ) -> Result<Vec<Message>, String> {
+        let path = format!("/channels/{channel_id}/messages?around={message_id}&limit=50");
+        let body = self.get_json(&path).await?;
+        serde_json::from_value(body).map_err(|e| format!("bad messages payload: {e}"))
+    }
+
+    /// Pin/unpin a message (`PUT`/`DELETE /channels/{id}/pins/{mid}`).
+    pub async fn set_pinned(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        pinned: bool,
+    ) -> Result<(), String> {
+        let path = format!("/channels/{channel_id}/pins/{message_id}");
+        if pinned {
+            self.put_json(&path, &json!({})).await.map(|_| ())
+        } else {
+            self.delete(&path).await.map(|_| ())
+        }
+    }
+
     /// Send a sticker message (`POST /channels/{id}/messages` with
     /// `sticker_ids` — the same payload the official client sends).
     pub async fn send_sticker(&self, channel_id: u64, sticker_id: &str) -> Result<Message, String> {

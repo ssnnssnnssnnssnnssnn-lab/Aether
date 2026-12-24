@@ -80,17 +80,17 @@ impl TextureStore {
                                 {
                                     // Lottie sticker: rasterize the JSON frames
                                     // on the image thread (capped at 30 fps).
-                                    cache.get_lottie_animation(&url, 160).await.ok()
+                                    cache.get_lottie_animation(&url, 320).await.ok()
                                 } else if url.contains("/stickers/") {
                                     // Custom guild stickers: the media CDN serves
                                     // PNG/APNG/GIF (downscaled to 160px, frame
                                     // delays preserved).
-                                    cache.get_animation(&url).await.ok()
+                                    cache.get_animation_sized(&url, 320).await.ok()
                                 } else if is_animated_media_url(&url) {
                                     // Chat GIFs, animated WebP previews and
                                     // Discord's proxied GIF embeds: decode every
                                     // frame at up to 320px so they animate inline.
-                                    cache.get_animation_sized(&url, 320).await.ok()
+                                    cache.get_animation_sized(&url, 800).await.ok()
                                 } else {
                                     cache
                                         .get(&url)

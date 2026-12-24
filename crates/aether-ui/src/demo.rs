@@ -489,6 +489,13 @@ pub fn seed(store: &mut crate::store::Store) {
     msg(store, &nyx, 940_000_000_000_000_001, "hey! tried the passkey button yet? it should pop Windows Hello", 90);
     let me_user = store.me.clone().unwrap_or_default();
     msg(store, &me_user, 940_000_000_000_000_001, "not yet, still on password + TOTP", 88);
+    msg(
+        store,
+        &me_user,
+        GENERAL,
+        "edited the hover bar - reply jump and the three-dot menu are in",
+        1,
+    );
     // Group DM conversations (composite PFPs, recipient-based / custom names).
     msg(store, &kira, GROUP_DM, "hey both — did you see the new group chat layout?", 34);
     msg(store, &mika, GROUP_DM, "yes! the composite avatars make it way easier to tell groups apart", 32);
@@ -623,6 +630,29 @@ pub fn seed(store: &mut crate::store::Store) {
                 ..Default::default()
             };
             list.insert(idx + 1, reply);
+        }
+        if let Some(own) = list
+            .iter()
+            .find(|m| m.content.starts_with("edited the hover bar"))
+            .cloned()
+        {
+            id_counter += 1;
+            list.push(Message {
+                id: id_counter,
+                channel_id: GENERAL,
+                author: sol.clone(),
+                content: "nice - clicking this reply line jumps back to the original".into(),
+                timestamp: own.timestamp + chrono::Duration::seconds(12),
+                kind: 19,
+                message_reference: Some(aether_models::MessageReference {
+                    kind: 0,
+                    channel_id: Some(GENERAL),
+                    guild_id: Some(GUILD_HQ),
+                    message_id: Some(own.id),
+                }),
+                referenced_message: Some(Box::new(own)),
+                ..Default::default()
+            });
         }
         for m in list.iter_mut() {
             if m.content.starts_with("chef's kiss") {

@@ -58,6 +58,12 @@ pub enum Icon {
     Gamepad,
     Link,
     Window,
+    /// Three horizontal dots (hover bar "More").
+    More,
+    /// Two overlapping rounded rectangles (Copy Text / Copy Link).
+    Copy,
+    /// Chat bubble with an unread dot (Mark Unread).
+    MarkUnread,
 }
 
 /// Discord's Clyde mark: rounded controller-face with two eyes and bottom
@@ -802,6 +808,39 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32, sw: f32) {
             let dot = (sw * 0.65).max(1.0);
             p.circle_filled(Pos2::new(rr.left() + r * 0.24, rr.top() + r * 0.19), dot, color);
             p.circle_filled(Pos2::new(rr.left() + r * 0.44, rr.top() + r * 0.19), dot, color);
+        }
+        Icon::More => {
+            let dot = (sw * 1.05).max(1.35);
+            for dx in [-0.44_f32, 0.0, 0.44] {
+                p.circle_filled(Pos2::new(c.x + r * dx, c.y), dot, color);
+            }
+        }
+        Icon::Copy => {
+            let back = Rect::from_center_size(
+                Pos2::new(c.x - r * 0.16, c.y - r * 0.16),
+                Vec2::new(r * 0.92, r * 1.06),
+            );
+            let front = Rect::from_center_size(
+                Pos2::new(c.x + r * 0.16, c.y + r * 0.16),
+                Vec2::new(r * 0.92, r * 1.06),
+            );
+            p.rect_stroke(back, r * 0.18, stroke, eframe::epaint::StrokeKind::Middle);
+            p.rect_filled(front, r * 0.18, color);
+            p.rect_stroke(front, r * 0.18, stroke, eframe::epaint::StrokeKind::Middle);
+        }
+        Icon::MarkUnread => {
+            let b = Rect::from_center_size(
+                Pos2::new(c.x - r * 0.06, c.y + r * 0.08),
+                Vec2::new(r * 1.28, r * 0.9),
+            );
+            p.rect_stroke(b, r * 0.22, stroke, eframe::epaint::StrokeKind::Middle);
+            let tail = vec![
+                Pos2::new(b.left() + r * 0.24, b.bottom()),
+                Pos2::new(b.left() + r * 0.1, b.bottom() + r * 0.3),
+                Pos2::new(b.left() + r * 0.52, b.bottom()),
+            ];
+            p.add(eframe::epaint::PathShape::convex_polygon(tail, color, Stroke::NONE));
+            p.circle_filled(Pos2::new(c.x + r * 0.6, c.y - r * 0.58), r * 0.24, color);
         }
     }
 }

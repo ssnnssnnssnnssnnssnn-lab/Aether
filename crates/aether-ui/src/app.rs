@@ -498,6 +498,14 @@ impl AetherApp {
             self.store.threads_open = false;
             self.store.inbox_open = false;
             self.store.search_query.clear();
+            if self
+                .store
+                .editing
+                .as_ref()
+                .is_some_and(|e| e.channel_id != channel_id)
+            {
+                self.store.editing = None;
+            }
             // Opening a thread joins it (PUT /thread-members/@me) so it shows
             // up as joined and receives thread events, like the official client.
             if self.store.threads.contains_key(&channel_id) && !self.store.demo {
@@ -1128,6 +1136,113 @@ impl AetherApp {
         let own = self.store.me.as_ref().is_some_and(|me| me.id == m.author.id);
         self.store.popout = None;
         self.store.pending_delete = Some(crate::store::PendingDelete::for_message(&m, own));
+    }
+
+    /// Begin editing an existing message in the composer (hover bar / More
+    /// menu "Edit Message"). No-op unless the message is ours and editable.
+    pub fn start_edit_message(&mut self, channel_id: u64, message_id: u64) {
+        let Some(m) = self.store.find_message(channel_id, message_id) else {
+            return;
+        };
+        if !self.store.can_edit_message(&m) {
+            return;
+        }
+        self.store.editing = Some(crate::store::EditState {
+            channel_id,
+            message_id,
+            draft: m.content,
+        });
+        self.store.draft_replies.remove(&channel_id);
+        self.store.popout = None;
+        self.composer_focused = true;
+        self.ctx
+            .memory_mut(|m| m.request_focus(egui::Id::new("composer-input")));
+    }
+
+    /// Save an in-progress edit (`PATCH /channels/{cid}/messages/{mid}` in
+    /// live mode, immediate local update in demo mode).
+    pub fn submit_edit(&mut self, channel_id: u64, message_id: u64, content: String) {
+        self.store.editing = None;
+        let content = content.trim().to_string();
+        if content.is_empty() {
+            return;
+        }
+        if self.store.demo {
+            if let Some(list) = self.store.messages.get_mut(&channel_id) {
+                if let Some(m) = list.iter_mut().find(|m| m.id == message_id) {
+                    m.content = content;
+                    m.edited_timestamp = Some(chrono::Utc::now());
+                }
+            }
+        } else {
+            self.command(Command::EditMessage {
+                channel_id,
+                message_id,
+                content,
+            });
+        }
+    }
+
+    /// Clicking the reply reference line above a message jumps to the original
+    /// message and plays Discord's yellow mention-background flash. If the
+    /// original is not in the loaded history window, fetch the 50 messages
+    /// around it first.
+    pub fn jump_to_message(&mut self, channel_id: u64, message_id: u64) {
+        if self.store.selected_channel != Some(channel_id) {
+            if !self.store.channels.contains_key(&channel_id) {
+                return;
+            }
+            if let Some(gid) = self
+                .store
+                .channels
+                .get(&channel_id)
+                .and_then(|c| c.guild_id)
+            {
+                self.store.selected_guild = Some(gid);
+            }
+            self.select_channel(channel_id);
+        }
+        self.store.pending_jump = Some((channel_id, message_id));
+        self.store.popout = None;
+        self.store.pins_open = false;
+        self.store.search_query.clear();
+        let need_fetch = !self.store.demo && {
+            let recent_start = self
+                .store
+                .messages
+                .get(&channel_id)
+                .map(|l| l.len().saturating_sub(crate::views::chat::MAX_RENDERED));
+            match (self.store.messages.get(&channel_id), recent_start) {
+                (Some(list), Some(start)) => {
+                    !list[start..].iter().any(|m| m.id == message_id)
+                }
+                _ => true,
+            }
+        };
+        if need_fetch {
+            self.command(Command::LoadMessagesAround {
+                channel_id,
+                message_id,
+            });
+        }
+    }
+
+    pub fn mark_message_unread(&mut self, channel_id: u64, message_id: u64) {
+        self.store.mark_message_unread(channel_id, message_id);
+        self.store.popout = None;
+    }
+
+    pub fn toggle_pin_message(&mut self, channel_id: u64, message_id: u64, pinned: bool) {
+        self.store.popout = None;
+        if self.store.demo {
+            self.store.apply_pinned(channel_id, message_id, pinned);
+        } else {
+            self.command(Command::SetPinned {
+                channel_id,
+                message_id,
+                pinned,
+            });
+        }
     }
 
     /// Actually delete a message (called once the confirmation dialog is
@@ -1792,6 +1907,52 @@ impl AetherApp {
                     }
                 }
             }
+            UiEvent::MessagesAround { channel_id, result } => match result {
+                Ok(mut messages) => {
+                    messages.sort_by_key(|m| m.id);
+                    if messages.is_empty() {
+                        if self
+                            .store
+                            .pending_jump
+                            .is_some_and(|(cid, _)| cid == channel_id)
+                        {
+                            self.store.pending_jump = None;
+                            self.store.push_toast(
+                                ToastKind::Info,
+                                "Original message could not be found.",
+                            );
+                        }
+                    } else {
+                        self.store.messages.insert(channel_id, messages);
+                    }
+                }
+                Err(e) => {
+                    if self
+                        .store
+                        .pending_jump
+                        .is_some_and(|(cid, _)| cid == channel_id)
+                    {
+                        self.store.pending_jump = None;
+                    }
+                    self.store
+                        .push_toast(ToastKind::Error, format!("Could not jump to message: {e}"));
+                }
+            },
+            UiEvent::MessagePinned {
+                channel_id,
+                message_id,
+                pinned,
+            } => {
+                self.store.apply_pinned(channel_id, message_id, pinned);
+                self.store.push_toast(
+                    ToastKind::Success,
+                    if pinned {
+                        "Message pinned"
+                    } else {
+                        "Message unpinned"
+                    },
+                );
+            }
             UiEvent::MessageDeleted { channel_id, message_id } => {
                 self.store.forget_message(channel_id, message_id);
             }
@@ -2415,11 +2576,20 @@ impl eframe::App for AetherApp {
         // 6. keep animations / typing / gateway states ticking
         let login_waiting = self.store.mode == Mode::Login
             && (self.store.login.busy.is_some() || self.store.login.qr_url.is_some());
+        if self
+            .store
+            .flash_message
+            .is_some_and(|(_, started)| started.elapsed().as_secs_f32() >= 2.3)
+        {
+            self.store.flash_message = None;
+        }
+        let flashing = self.store.flash_message.is_some();
         let ticking = self.login_page.is_some()
             || login_waiting
             || !self.store.typing.is_empty()
             || matches!(self.store.gateway, GatewayState::Connected | GatewayState::Connecting)
             || self.store.demo
+            || flashing
             || self.store.toasts.iter().any(|t| t.born.elapsed().as_secs_f32() < 4.0)
             || self.store.login.qr_url.is_some();
         if ticking {
@@ -2427,7 +2597,13 @@ impl eframe::App for AetherApp {
             // flight, poll the event queue often so completion shows up the
             // moment the background task finishes instead of waiting for the
             // next mouse/keyboard event to wake egui.
-            let ms = if login_waiting || self.login_page.is_some() { 50 } else { 250 };
+            let ms = if flashing {
+                16
+            } else if login_waiting || self.login_page.is_some() {
+                50
+            } else {
+                250
+            };
             ctx.request_repaint_after(std::time::Duration::from_millis(ms));
         }
     }

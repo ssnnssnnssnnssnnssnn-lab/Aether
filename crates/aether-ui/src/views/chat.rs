@@ -4,6 +4,7 @@
 
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Vec2};
 use std::collections::HashMap;
+use std::time::Instant;
 
 use crate::app::AetherApp;
 use crate::icons::{draw, Icon};
@@ -17,7 +18,25 @@ use chrono::{DateTime, Local};
 pub const HEADER_H: f32 = 48.0;
 /// Composer block: 2px gap above the 44px input box + 10px below it.
 pub const COMPOSER_H: f32 = 56.0;
-const MAX_RENDERED: usize = 160;
+pub(crate) const MAX_RENDERED: usize = 160;
+
+/// Height (px) of the official message jump/flash animation: CSS
+/// `settingNavAnchorFlash` runs 2.25s with 0%/11.11% transparent,
+/// 33.33%/77.78% the mentioned background, then back to transparent.
+const FLASH_DURATION: f32 = 2.25;
+
+fn flash_factor(t: f32) -> f32 {
+    let t = t.clamp(0.0, FLASH_DURATION);
+    if t < 0.25 {
+        0.0
+    } else if t < 0.75 {
+        (t - 0.25) / 0.5
+    } else if t <= 1.75 {
+        1.0
+    } else {
+        1.0 - (t - 1.75) / 0.5
+    }
+}
 
 /// Chat body only (message feed + typing row + composer). The 48px channel
 /// header is painted by [`header`] across the full width of the main column,
@@ -29,7 +48,14 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         let reply_extra = if app
             .store
             .selected_channel
-            .map(|cid| app.store.draft_replies.contains_key(&cid))
+            .map(|cid| {
+                app.store.draft_replies.contains_key(&cid)
+                    || app
+                        .store
+                        .editing
+                        .as_ref()
+                        .is_some_and(|e| e.channel_id == cid)
+            })
             .unwrap_or(false)
         {
             24.0
@@ -566,11 +592,14 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
     } else {
         all
     };
+    let has_jump_target = app.store.pending_jump.is_some_and(|(cid, mid)| {
+        cid == channel_id && visible.iter().any(|m| m.id == mid)
+    });
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .max_height(max_height)
-        .stick_to_bottom(true)
+        .stick_to_bottom(!has_jump_target)
         .show(ui, |ui| {
             ui.add_space(16.0);
 
@@ -970,6 +999,272 @@ fn render_gif_inline(app: &mut AetherApp, ui: &mut egui::Ui, g: &GifMedia, max_w
     }
 }
 
+// ── Official message hover toolbar (build 698700) ───────────────────────────
+//
+// Ported from the official web bundle (module 194085 + CSS module 319714):
+//   wrapper_Z0MHyc: 32px high, background-surface-highest (#3f4148), radius 4,
+//                   shadow-border (1px white 8%) + shadow-low (0 1px 4px black
+//                   14%), grid auto-flow column, centered.
+//   button_Z0MHyc:  24x24, 4px padding (16px glyph), interactive text #c5c6ca,
+//                   hover fill = interactive-background-hover (12% overlay),
+//                   active fill = interactive-background-active (16%) with a
+//                   1px downward press shift, selected = 20% overlay,
+//                   dangerous text = red-new-18 #ffa09b.
+//   separator_Z0MHyc: 1px full-height border-subtle, 4px inline margins.
+// Quick reactions are the official `100`, `laughing`, `sparkling_heart`
+// defaults, followed by the separator and the action buttons.
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HoverAction {
+    Quick(&'static str),
+    AddReaction,
+    Reply,
+    Edit,
+    Thread,
+    Delete,
+    More,
+}
+
+/// Toolbar items in official order; `None` is a separator between the quick
+/// reaction row and the action buttons.
+fn hover_bar_entries(
+    can_react: bool,
+    can_edit: bool,
+    can_thread: bool,
+    can_delete: bool,
+) -> Vec<Option<HoverAction>> {
+    let mut items = Vec::new();
+    if can_react {
+        let quick: Vec<&'static str> = ["100", "laughing", "sparkling_heart"]
+            .iter()
+            .filter_map(|name| crate::assets::shortcode_to_unicode(name))
+            .collect();
+        let had_quick = !quick.is_empty();
+        for emoji in quick {
+            items.push(Some(HoverAction::Quick(emoji)));
+        }
+        if had_quick {
+            items.push(None);
+        }
+    }
+    items.push(Some(HoverAction::AddReaction));
+    items.push(Some(HoverAction::Reply));
+    if can_edit {
+        items.push(Some(HoverAction::Edit));
+    }
+    if can_thread {
+        items.push(Some(HoverAction::Thread));
+    }
+    if can_delete {
+        items.push(Some(HoverAction::Delete));
+    }
+    items.push(Some(HoverAction::More));
+    items
+}
+
+fn hover_bar_width(entries: &[Option<HoverAction>]) -> f32 {
+    entries
+        .iter()
+        .map(|entry| if entry.is_some() { 24.0 } else { 9.0 })
+        .sum()
+}
+
+/// Position the bar at the top-right of the message row, horizontally
+/// straddling the top edge like the official client (`inset-inline-end: 16px`,
+/// `top: -16px`), clamped so it stays usable at the edge of the feed.
+fn hover_bar_rect(row_rect: Rect, clip: Rect, width: f32) -> Rect {
+    let x = (row_rect.right() - width - 16.0).max(row_rect.left() + 80.0);
+    let y = (row_rect.top() - 16.0).max(clip.top() + 2.0);
+    Rect::from_min_size(Pos2::new(x, y), Vec2::new(width, 32.0))
+}
+
+fn paint_hover_bar(
+    app: &mut AetherApp,
+    ui: &mut egui::Ui,
+    m: &Message,
+    bar: Rect,
+    entries: &[Option<HoverAction>],
+) {
+    let p = ui.painter().clone();
+    let bg = theme::c(0x3f4148); // background-surface-highest (neutral-60)
+    let text = theme::c(0xc5c6ca); // interactive-text-default (neutral-16)
+    let hover_bg = theme::rgba(0x97979f, 31); // interactive-background-hover 12%
+    let active_bg = theme::rgba(0x97979f, 41); // interactive-background-active 16%
+    let sep_color = theme::rgba(0x97979f, 31); // border-subtle 12%
+    let danger = theme::c(0xffa09b); // control-critical-secondary-text (red-new-18)
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+
+    // shadow-low: 0 1px 4px rgba(0,0,0,.14), plus the 1px white 8% border.
+    p.add(
+        egui::epaint::Shadow {
+            offset: [0, 1],
+            blur: 4,
+            spread: 0,
+            color: Color32::from_rgba_unmultiplied(0, 0, 0, 36),
+        }
+        .as_shape(bar, 4.0),
+    );
+    theme::round_rect(&p, bar, 4.0, bg);
+    p.rect_stroke(
+        bar,
+        4.0,
+        egui::Stroke::new(
+            1.0_f32,
+            Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+        ),
+        egui::StrokeKind::Inside,
+    );
+
+    let mut bx = bar.left();
+    for (idx, entry) in entries.iter().enumerate() {
+        let Some(action) = *entry else {
+            // separator: 1px wide, full 32px height, 4px inline margins.
+            p.rect_filled(
+                Rect::from_min_max(
+                    Pos2::new(bx + 4.0, bar.top()),
+                    Pos2::new(bx + 5.0, bar.bottom()),
+                ),
+                0.0,
+                sep_color,
+            );
+            bx += 9.0;
+            continue;
+        };
+
+        let br = Rect::from_min_size(
+            Pos2::new(bx, bar.top() + 4.0),
+            Vec2::splat(24.0),
+        );
+        let resp = ui
+            .interact(br, Id::new("msg-act").with(m.id).with(idx), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let pressed = resp.is_pointer_button_down_on();
+        let active = resp.hovered() || pressed;
+        if active {
+            p.rect_filled(br, 0.0, if pressed { active_bg } else { hover_bg });
+        }
+        let is_danger = matches!(action, HoverAction::Delete);
+        let fg = if is_danger {
+            danger
+        } else if active {
+            Color32::WHITE // interactive-text-hover / active (neutral-1)
+        } else {
+            text
+        };
+        // `:active { padding-top: 5px; padding-bottom: 3px }` shifts content
+        // down by 1px while the mouse button is held.
+        let press_shift = if pressed { 1.0 } else { 0.0 };
+        let content = Rect::from_center_size(
+            Pos2::new(br.center().x, br.center().y + press_shift),
+            Vec2::splat(16.0),
+        );
+        let tip: String = match action {
+            HoverAction::Quick(emoji) => format!("React with {emoji}"),
+            HoverAction::AddReaction => "Add Reaction".into(),
+            HoverAction::Reply => "Reply".into(),
+            HoverAction::Edit => "Edit Message".into(),
+            HoverAction::Thread => "Create Thread".into(),
+            HoverAction::Delete => "Delete".into(),
+            HoverAction::More => "More".into(),
+        };
+        match action {
+            HoverAction::Quick(emoji) => {
+                let mut drawn = false;
+                if let Some(e) = crate::assets::emoji_for_unicode(emoji) {
+                    let url = crate::assets::emoji_url(&e.file);
+                    app.textures.request(&url);
+                    if let Some(tex) = app.textures.get(&url) {
+                        let r = Rect::from_center_size(
+                            Pos2::new(br.center().x, br.center().y + press_shift),
+                            Vec2::splat(18.0),
+                        );
+                        p.image(tex.id(), r, uv, Color32::WHITE);
+                        drawn = true;
+                    }
+                }
+                if !drawn {
+                    p.text(
+                        Pos2::new(br.center().x, br.center().y + press_shift),
+                        Align2::CENTER_CENTER,
+                        emoji,
+                        egui::FontId::proportional(14.0),
+                        fg,
+                    );
+                }
+            }
+            HoverAction::AddReaction => {
+                draw(&p, Icon::Emoji, content, fg, 1.7);
+                // Tiny plus at the top-right of the smiley, matching Discord's
+                // reaction icon.
+                let pc = Pos2::new(content.right() - 0.5, content.top() + 3.0);
+                p.line_segment(
+                    [Pos2::new(pc.x - 2.5, pc.y), Pos2::new(pc.x + 2.5, pc.y)],
+                    egui::Stroke::new(1.4_f32, fg),
+                );
+                p.line_segment(
+                    [Pos2::new(pc.x, pc.y - 2.5), Pos2::new(pc.x, pc.y + 2.5)],
+                    egui::Stroke::new(1.4_f32, fg),
+                );
+            }
+            HoverAction::Reply => draw(&p, Icon::Reply, content, fg, 1.7),
+            HoverAction::Edit => draw(&p, Icon::Pencil, content, fg, 1.7),
+            HoverAction::Thread => draw(&p, Icon::Threads, content, fg, 1.7),
+            HoverAction::Delete => draw(&p, Icon::Trash, content, fg, 1.7),
+            HoverAction::More => draw(&p, Icon::More, content, fg, 1.7),
+        }
+        let resp = resp.on_hover_text(&tip);
+        if resp.clicked() {
+            match action {
+                HoverAction::Quick(emoji) => {
+                    app.toggle_reaction(m.channel_id, m.id, emoji);
+                }
+                HoverAction::AddReaction => {
+                    let at = Pos2::new(bar.right() - 424.0, bar.bottom() + 8.0);
+                    app.store.popout = Some(Popout::EmojiPicker {
+                        at,
+                        react_to: Some(m.id),
+                    });
+                }
+                HoverAction::Reply => {
+                    app.store.draft_replies.insert(m.channel_id, m.id);
+                }
+                HoverAction::Edit => {
+                    app.start_edit_message(m.channel_id, m.id);
+                }
+                HoverAction::Thread => {
+                    app.open_new_thread(m.channel_id, Some(m.id));
+                }
+                HoverAction::Delete => {
+                    app.request_delete_message(m.channel_id, m.id);
+                }
+                HoverAction::More => {
+                    let open = matches!(
+                        app.store.popout,
+                        Some(Popout::MessageMenu {
+                            channel_id,
+                            message_id,
+                            ..
+                        }) if channel_id == m.channel_id && message_id == m.id
+                    );
+                    app.store.popout = if open {
+                        None
+                    } else {
+                        Some(Popout::MessageMenu {
+                            channel_id: m.channel_id,
+                            message_id: m.id,
+                            at: Pos2::new(
+                                br.left() - crate::views::popout::MESSAGE_MENU_WIDTH - 4.0,
+                                br.top(),
+                            ),
+                        })
+                    };
+                }
+            }
+        }
+        bx += 24.0;
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn message_row(
     app: &mut AetherApp,
@@ -999,6 +1294,21 @@ fn message_row(
     // once the row height is known, without covering the message content.
     let mention_hl = app.store.message_mentions_me(m);
     let hl_idx = mention_hl.then(|| ui.painter().add(egui::Shape::Noop));
+    // Jump-to-reply flash: official CSS `settingNavAnchorFlash` animates the
+    // row background with `--message-mentioned-background-default` (yellow-8%)
+    // from 0 -> full -> 0 over 2.25s.
+    let mut flash_factor_now: Option<f32> = None;
+    if let Some((fid, started)) = app.store.flash_message {
+        if fid == m.id {
+            let t = started.elapsed().as_secs_f32();
+            if t >= FLASH_DURATION {
+                app.store.flash_message = None;
+            } else {
+                flash_factor_now = Some(flash_factor(t));
+            }
+        }
+    }
+    let flash_idx = flash_factor_now.map(|_| ui.painter().add(egui::Shape::Noop));
     // Hover highlight also sits behind the message content (filled in once the
     // row's final height, including reactions, is known).
     let hover_idx = ui.painter().add(egui::Shape::Noop);
@@ -1140,14 +1450,33 @@ fn message_row(
     let content_top = row_top + reply_off;
 
     // Reply reference line above the message: official 18px line height with
-    // a 4px gap before the header/content line.
+    // a 4px gap before the header/content line. Clicking it runs the official
+    // reply click handler: jumpToMessage({channelId, messageId, flash:true}).
     if let Some(reply) = &reply_msg {
         let line_cy = row_top + 9.0;
+        let line_rect = Rect::from_min_max(
+            Pos2::new(base_left + content_x, row_top),
+            Pos2::new(base_left + content_x + content_w, row_top + reply_off),
+        );
+        let line_resp = ui
+            .interact(
+                line_rect,
+                Id::new("reply-ref").with(m.id),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let line_hover = line_resp.hovered();
         let ic = Rect::from_center_size(
             Pos2::new(base_left + content_x + 6.0, line_cy),
             Vec2::splat(14.0),
         );
-        draw(ui.painter(), Icon::Reply, ic, theme::TEXT_FAINT, 1.6);
+        draw(
+            ui.painter(),
+            Icon::Reply,
+            ic,
+            if line_hover { theme::TEXT_MUTED } else { theme::TEXT_FAINT },
+            1.6,
+        );
         let tx = base_left + content_x + 18.0;
         let name = reply.author.display_name();
         let name_col = app.store.message_color_for(guild_id, reply.author.id);
@@ -1158,6 +1487,13 @@ fn message_row(
             egui::FontId::proportional(12.5),
             name_col,
         );
+        if line_hover {
+            let uy = name_rect.bottom() - 1.0;
+            ui.painter().line_segment(
+                [Pos2::new(name_rect.left(), uy), Pos2::new(name_rect.right(), uy)],
+                egui::Stroke::new(1.0_f32, name_col),
+            );
+        }
         let snippet: String = reply
             .content
             .replace('\n', " ")
@@ -1170,9 +1506,22 @@ fn message_row(
             Align2::LEFT_CENTER,
             &snippet,
             12.0,
-            theme::TEXT_FAINT,
+            if line_hover { theme::TEXT_MUTED } else { theme::TEXT_FAINT },
             (base_left + content_x + content_w - name_rect.right() - 8.0).max(40.0),
         );
+        if line_resp.clicked() {
+            let target_channel = m
+                .message_reference
+                .as_ref()
+                .and_then(|r| r.channel_id)
+                .unwrap_or(reply.channel_id);
+            let target_message = m
+                .message_reference
+                .as_ref()
+                .and_then(|r| r.message_id)
+                .unwrap_or(reply.id);
+            app.jump_to_message(target_channel, target_message);
+        }
     }
 
     // Paint avatar + name line (absolute coords, no layout impact). Both are
@@ -1232,13 +1581,22 @@ fn message_row(
             offset += 37.0;
         }
         // Discord-style timestamp, vertically centred on the 22px header line.
-        ui.painter().text(
+        let ts_rect = ui.painter().text(
             Pos2::new(base_left + content_x + offset, line_cy),
             Align2::LEFT_CENTER,
             message_time_label(m),
             egui::FontId::proportional(12.0),
             theme::TEXT_MUTED,
         );
+        if m.edited_timestamp.is_some() {
+            ui.painter().text(
+                Pos2::new(ts_rect.right() + 6.0, line_cy),
+                Align2::LEFT_CENTER,
+                "(edited)",
+                egui::FontId::proportional(10.0),
+                theme::TEXT_FAINT,
+            );
+        }
     }
 
     // Reactions row under the content: Discord-style pills (rounded #2b2d31,
@@ -1521,14 +1879,61 @@ fn message_row(
         );
     }
 
-    // Hover highlight + message action toolbar (react / reply / thread / delete)
+    // Jump flash background (official mentioned yellow-8%) sits behind the
+    // content just like a mention highlight.
+    if let (Some(idx), Some(factor)) = (flash_idx, flash_factor_now) {
+        let hl = Rect::from_min_max(
+            Pos2::new(base_left, row_top - 2.0),
+            Pos2::new(base_left + width, bottom + 1.0),
+        );
+        ui.painter().set(
+            idx,
+            egui::Shape::Rect(egui::epaint::RectShape::filled(
+                hl,
+                4.0,
+                theme::rgba(0xfaa61a, (20.0 * factor).round() as u8),
+            )),
+        );
+    }
+
+    // Hover highlight + official message action toolbar (react / reply /
+    // thread / delete). Geometry and colors are ported from the official
+    // client's 2025 hover bar (CSS module 319714 / wrapper_Z0MHyc).
     if content_rect.is_finite() {
         let row_rect = Rect::from_min_max(
             Pos2::new(base_left, row_top),
             Pos2::new(base_left + width, bottom),
         );
-        let resp = ui.interact(row_rect, Id::new("msg-row").with(m.id), Sense::hover());
-        if resp.hovered() {
+        // Scroll to and flash the target of a reply-reference click. The
+        // original message's row is rendered here; centering it mirrors the
+        // official `jumpToMessage({flash: true})` reaction.
+        if app.store.pending_jump == Some((m.channel_id, m.id)) {
+            ui.scroll_to_rect(
+                row_rect.expand2(Vec2::new(0.0, 96.0)),
+                Some(egui::Align::Center),
+            );
+            app.store.pending_jump = None;
+            app.store.flash_message = Some((m.id, Instant::now()));
+        }
+        let row_resp = ui.interact(row_rect, Id::new("msg-row").with(m.id), Sense::hover());
+        let can_delete = app.store.can_delete_message(m);
+        let can_edit = app.store.can_edit_message(m);
+        let can_thread = guild_id.is_some()
+            && !app.store.threads.contains_key(&m.channel_id)
+            && m.thread.is_none()
+            && m.is_normal();
+        let entries = hover_bar_entries(m.is_normal(), can_edit, can_thread, can_delete);
+        let bar_rect = hover_bar_rect(row_rect, ui.clip_rect(), hover_bar_width(&entries));
+        // Keep the bar alive while the pointer is on the bar itself: once the
+        // pointer moves onto a toolbar button, the row's own `hovered()` flag
+        // turns false because the button widget is on top of it.
+        let pointer_in_bar = ui.ctx().pointer_hover_pos().is_some_and(|pos| {
+            !ui.ctx().is_pointer_over_area()
+                && ui.clip_rect().contains(pos)
+                && bar_rect.contains(pos)
+        });
+        let hovered = row_resp.hovered() || pointer_in_bar;
+        if hovered {
             // Hover tint goes into the placeholder behind the message content
             // (not over it, which washed out text/emoji).
             let hov = Rect::from_min_max(
@@ -1543,86 +1948,7 @@ fn message_row(
                     theme::rgba(0xffffff, 9),
                 )),
             );
-            let can_delete = app.store.can_delete_message(m);
-            let can_thread = guild_id.is_some()
-                && !app.store.threads.contains_key(&m.channel_id)
-                && m.thread.is_none()
-                && m.is_normal();
-            let mut items: Vec<(Icon, &str)> =
-                vec![(Icon::Emoji, "Add Reaction"), (Icon::Reply, "Reply")];
-            if can_thread {
-                items.push((Icon::Threads, "Create Thread"));
-            }
-            if can_delete {
-                items.push((Icon::Trash, "Delete"));
-            }
-            let bw = 30.0;
-            let tw = items.len() as f32 * bw + 8.0;
-            let tr = Rect::from_min_size(
-                Pos2::new(
-                    (row_rect.right() - tw - 6.0).max(row_rect.left() + 80.0),
-                    row_rect.top() + 2.0,
-                ),
-                Vec2::new(tw, 30.0),
-            );
-            theme::round_rect(ui.painter(), tr, 6.0, theme::c(0x313338));
-            ui.painter().rect_stroke(
-                tr,
-                6.0,
-                egui::Stroke::new(1.0, theme::c(0x1e1f22)),
-                egui::StrokeKind::Inside,
-            );
-            let mut bx = tr.left() + 4.0;
-            for (icon, tip) in items {
-                let br = Rect::from_min_size(Pos2::new(bx, tr.top() + 3.0), Vec2::splat(24.0));
-                let bresp =
-                    ui.interact(br, Id::new("msg-act").with(m.id).with(tip), Sense::click());
-                let bresp = bresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let is_delete = tip == "Delete";
-                if bresp.hovered() {
-                    let hbg = if is_delete {
-                        theme::rgba(0xf23f43, 44)
-                    } else {
-                        theme::c(0x3a3c42)
-                    };
-                    theme::round_rect(ui.painter(), br, 4.0, hbg);
-                }
-                let fg = if is_delete {
-                    if bresp.hovered() {
-                        theme::c(0xf23f43)
-                    } else {
-                        theme::TEXT_NORMAL
-                    }
-                } else if bresp.hovered() {
-                    theme::TEXT_BRIGHT
-                } else {
-                    theme::TEXT_NORMAL
-                };
-                draw(ui.painter(), icon, br.shrink(5.0), fg, 1.8);
-                let bresp = bresp.on_hover_text(tip);
-                if bresp.clicked() {
-                    match tip {
-                        "Add Reaction" => {
-                            let at = Pos2::new(tr.right() - 424.0, tr.bottom() + 8.0);
-                            app.store.popout = Some(Popout::EmojiPicker {
-                                at,
-                                react_to: Some(m.id),
-                            });
-                        }
-                        "Reply" => {
-                            app.store.draft_replies.insert(m.channel_id, m.id);
-                        }
-                        "Create Thread" => {
-                            app.open_new_thread(m.channel_id, Some(m.id));
-                        }
-                        "Delete" => {
-                            app.request_delete_message(m.channel_id, m.id);
-                        }
-                        _ => {}
-                    }
-                }
-                bx += bw;
-            }
+            paint_hover_bar(app, ui, m, bar_rect, &entries);
         }
     }
     // Pin the parent cursor to the exact visual bottom of the row (content
@@ -1666,7 +1992,12 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     let Some(channel_id) = app.store.selected_channel else { return };
 
     let reply_target = app.store.draft_replies.get(&channel_id).copied();
-    let extra = if reply_target.is_some() { 24.0 } else { 0.0 };
+    let editing = app
+        .store
+        .editing
+        .as_ref()
+        .is_some_and(|e| e.channel_id == channel_id);
+    let extra = if reply_target.is_some() || editing { 24.0 } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, COMPOSER_H + extra), Sense::hover());
     let box_rect = Rect::from_min_size(
         Pos2::new(rect.left() + 16.0, rect.top() + 2.0),
@@ -1675,8 +2006,50 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     let row_cy = box_rect.bottom() - 22.0;
     theme::round_rect(ui.painter(), box_rect, 8.0, theme::COMPOSER_BG);
 
-    // Reply bar (above the input, inside the composer) when replying.
-    if let Some(reply_id) = reply_target {
+    // Edit bar (above the input, inside the composer) when editing a message.
+    if editing {
+        let bar_cy = box_rect.top() + extra / 2.0;
+        draw(
+            ui.painter(),
+            Icon::Pencil,
+            Rect::from_center_size(Pos2::new(box_rect.left() + 20.0, bar_cy), Vec2::splat(14.0)),
+            theme::TEXT_MUTED,
+            1.6,
+        );
+        ui.painter().text(
+            Pos2::new(box_rect.left() + 34.0, bar_cy),
+            Align2::LEFT_CENTER,
+            "Editing message",
+            egui::FontId::proportional(12.5),
+            theme::TEXT_NORMAL,
+        );
+        let snippet: String = app
+            .store
+            .editing
+            .as_ref()
+            .map(|e| e.draft.replace('\n', " ").chars().take(100).collect())
+            .unwrap_or_default();
+        theme::text_fit(
+            ui.painter(),
+            Pos2::new(box_rect.left() + 144.0, bar_cy),
+            Align2::LEFT_CENTER,
+            &snippet,
+            12.0,
+            theme::TEXT_FAINT,
+            (box_rect.right() - 60.0 - (box_rect.left() + 144.0)).max(30.0),
+        );
+        let xr = Rect::from_center_size(Pos2::new(box_rect.right() - 22.0, bar_cy), Vec2::splat(22.0));
+        let xresp = ui.interact(xr, Id::new("edit-cancel"), Sense::click());
+        let xresp = xresp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        if xresp.hovered() {
+            theme::round_rect(ui.painter(), xr, 4.0, theme::c(0x44474e));
+        }
+        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED, 1.8);
+        let xresp = xresp.on_hover_text("Cancel edit");
+        if xresp.clicked() {
+            app.store.editing = None;
+        }
+    } else if let Some(reply_id) = reply_target {
         let target = app
             .store
             .messages
@@ -1825,7 +2198,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     );
     // ── @mention / #channel autocomplete state ──────────────────────────
     let draft_snapshot = app.store.drafts.get(&channel_id).cloned().unwrap_or_default();
-    let ac = if app.composer_focused {
+    let ac = if app.composer_focused && !editing {
         crate::autocomplete::detect(&app.store, channel_id, &draft_snapshot)
     } else {
         None
@@ -1901,12 +2274,18 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     }
     let _ = ac_applied;
 
-    // Enter-to-send: swallow the Enter key event before the TextEdit sees it
-    // so no newline gets inserted (Shift+Enter still inserts a newline).
-    // `composer_focused` is last frame's `resp.has_focus()`, refreshed just
-    // after the TextEdit below.
+    // Enter-to-send (or Enter-to-save while editing): swallow the Enter key
+    // event before the TextEdit sees it so no newline gets inserted
+    // (Shift+Enter still inserts a newline). Escape cancels an edit.
+    // `composer_focused` is last frame's `resp.has_focus()`; also consult
+    // egui's live memory focus so the first frame after requesting focus
+    // still routes Enter correctly.
     let mut send = false;
-    if app.composer_focused {
+    let mut cancel_edit = false;
+    let composer_has_focus = app.composer_focused
+        || ui
+            .memory(|m| m.has_focus(Id::new("composer-input")));
+    if composer_has_focus {
         ui.ctx().input_mut(|i| {
             if i.key_pressed(egui::Key::Enter) && !i.modifiers.shift {
                 send = true;
@@ -1921,33 +2300,62 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                     )
                 });
             }
+            if editing && i.key_pressed(egui::Key::Escape) {
+                cancel_edit = true;
+                i.events.retain(|e| {
+                    !matches!(
+                        e,
+                        egui::Event::Key {
+                            key: egui::Key::Escape,
+                            pressed: true,
+                            ..
+                        }
+                    )
+                });
+            }
         });
     }
 
-    let draft = app.store.drafts.entry(channel_id).or_default();
-    let resp = ui.put(
-        edit_rect,
-        egui::TextEdit::multiline(draft)
-            .id(Id::new("composer-input"))
-            .hint_text(egui::RichText::new(format!(
-                "Message {}",
-                app.store
-                    .channels
-                    .get(&channel_id)
-                    .map(|c| {
-                        if c.is_dm() {
-                            format!("@{}", c.display_name())
-                        } else {
-                            format!("#{}", c.display_name())
-                        }
-                    })
-                    .unwrap_or_default()
-            )))
-            .font(egui::TextStyle::Body)
-            .text_color(theme::TEXT_NORMAL)
-            .frame(false),
-    );
+    let resp = if editing {
+        let edit = app.store.editing.as_mut().expect("editing message state");
+        ui.put(
+            edit_rect,
+            egui::TextEdit::multiline(&mut edit.draft)
+                .id(Id::new("composer-input"))
+                .hint_text(egui::RichText::new("Editing message"))
+                .font(egui::TextStyle::Body)
+                .text_color(theme::TEXT_NORMAL)
+                .frame(false),
+        )
+    } else {
+        let draft = app.store.drafts.entry(channel_id).or_default();
+        ui.put(
+            edit_rect,
+            egui::TextEdit::multiline(draft)
+                .id(Id::new("composer-input"))
+                .hint_text(egui::RichText::new(format!(
+                    "Message {}",
+                    app.store
+                        .channels
+                        .get(&channel_id)
+                        .map(|c| {
+                            if c.is_dm() {
+                                format!("@{}", c.display_name())
+                            } else {
+                                format!("#{}", c.display_name())
+                            }
+                        })
+                        .unwrap_or_default()
+                )))
+                .font(egui::TextStyle::Body)
+                .text_color(theme::TEXT_NORMAL)
+                .frame(false),
+        )
+    };
     app.composer_focused = resp.has_focus();
+    if cancel_edit {
+        app.store.editing = None;
+    }
 
     // ── Autocomplete popup above the composer ───────────────────────────
     if ac_open && !ac_applied {
@@ -2074,30 +2482,39 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     }
 
     if send && resp.has_focus() {
-        let content = app
-            .store
-            .drafts
-            .get(&channel_id)
-            .cloned()
-            .unwrap_or_default();
-        let content = content.trim().to_string();
-        if !content.is_empty() {
-            let reply_to = app
+        if app.store.editing.as_ref().is_some_and(|e| e.channel_id == channel_id) {
+            let edit = app.store.editing.as_ref().unwrap().clone();
+            if edit.draft.trim().is_empty() {
+                app.store.editing = None;
+            } else {
+                app.submit_edit(edit.channel_id, edit.message_id, edit.draft);
+            }
+        } else {
+            let content = app
                 .store
-                .draft_replies
+                .drafts
                 .get(&channel_id)
-                .copied()
-                .filter(|rid| {
-                    app.store
-                        .messages
-                        .get(&channel_id)
-                        .map(|l| l.iter().any(|m| m.id == *rid))
-                        .unwrap_or(false)
-                });
-            app.send_message(channel_id, content, reply_to);
-        }
-        if let Some(d) = app.store.drafts.get_mut(&channel_id) {
-            d.clear();
+                .cloned()
+                .unwrap_or_default();
+            let content = content.trim().to_string();
+            if !content.is_empty() {
+                let reply_to = app
+                    .store
+                    .draft_replies
+                    .get(&channel_id)
+                    .copied()
+                    .filter(|rid| {
+                        app.store
+                            .messages
+                            .get(&channel_id)
+                            .map(|l| l.iter().any(|m| m.id == *rid))
+                            .unwrap_or(false)
+                    });
+                app.send_message(channel_id, content, reply_to);
+            }
+            if let Some(d) = app.store.drafts.get_mut(&channel_id) {
+                d.clear();
+            }
         }
     }
 }
@@ -2619,6 +3036,57 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
 mod tests {
     use super::*;
     use aether_models::{Attachment, Embed, EmbedImage};
+
+    #[test]
+    fn hover_bar_matches_official_geometry_and_order() {
+        let entries = hover_bar_entries(true, true, true, true);
+        assert!(matches!(entries[0], Some(HoverAction::Quick(_))));
+        assert!(matches!(entries[1], Some(HoverAction::Quick(_))));
+        assert!(matches!(entries[2], Some(HoverAction::Quick(_))));
+        assert!(entries[3].is_none(), "separator after quick reactions");
+        assert_eq!(entries[4], Some(HoverAction::AddReaction));
+        assert_eq!(entries[5], Some(HoverAction::Reply));
+        assert_eq!(entries[6], Some(HoverAction::Edit));
+        assert_eq!(entries[7], Some(HoverAction::Thread));
+        assert_eq!(entries[8], Some(HoverAction::Delete));
+        assert_eq!(entries[9], Some(HoverAction::More));
+        // 3 quick + 6 action buttons * 24px + 9px separator column
+        assert_eq!(hover_bar_width(&entries), 225.0);
+
+        let row = Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(1000.0, 140.0));
+        let clip = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1000.0, 800.0));
+        let bar = hover_bar_rect(row, clip, 225.0);
+        assert_eq!(bar.width(), 225.0);
+        assert_eq!(bar.height(), 32.0);
+        assert_eq!(bar.right(), 1000.0 - 16.0);
+        assert_eq!(bar.top(), 100.0 - 16.0);
+
+        // Without react/edit/thread/delete permissions: Add Reaction, Reply, More.
+        let plain = hover_bar_entries(false, false, false, false);
+        assert_eq!(
+            plain,
+            vec![
+                Some(HoverAction::AddReaction),
+                Some(HoverAction::Reply),
+                Some(HoverAction::More)
+            ]
+        );
+        assert_eq!(hover_bar_width(&plain), 72.0);
+    }
+
+    #[test]
+    fn jump_flash_matches_official_keyframe_curve() {
+        // 0-11.11% transparent, 33.33%-77.78% full mention background,
+        // fade back to transparent at 2.25s.
+        assert_eq!(flash_factor(0.0), 0.0);
+        assert_eq!(flash_factor(0.25), 0.0);
+        assert!((flash_factor(0.5) - 0.5).abs() < 1e-5);
+        assert_eq!(flash_factor(0.75), 1.0);
+        assert_eq!(flash_factor(1.75), 1.0);
+        assert!((flash_factor(2.0) - 0.5).abs() < 1e-5);
+        assert_eq!(flash_factor(2.25), 0.0);
+        assert_eq!(flash_factor(3.0), 0.0);
+    }
 
     #[test]
     fn gifv_embed_thumbnail_renders_and_hides_bare_link() {

@@ -83,6 +83,22 @@ pub enum Popout {
     StickerPicker { at: egui::Pos2 },
     /// GIF picker (official Klipy-backed `/gifs/trending-gifs` + `/gifs/search`).
     GifPicker { at: egui::Pos2 },
+    /// Three-dot "More" message dropdown (the official message context menu
+    /// anchored to the hover bar's More button).
+    MessageMenu {
+        channel_id: u64,
+        message_id: u64,
+        at: egui::Pos2,
+    },
+}
+
+/// In-progress edit of an existing message. The composer shows `draft` and
+/// Enter sends `PATCH /channels/{cid}/messages/{mid}`.
+#[derive(Clone)]
+pub struct EditState {
+    pub channel_id: u64,
+    pub message_id: u64,
+    pub draft: String,
 }
 
 /// Direct media info remembered for a GIF page URL. The official client sends
@@ -211,6 +227,15 @@ pub struct Store {
     pub add_friend_busy: bool,
     /// Message being replied to, per channel (composer reply bar).
     pub draft_replies: HashMap<u64, u64>,
+    /// Message currently being edited in the composer, if any.
+    pub editing: Option<EditState>,
+    /// Pending "jump to original message" target `(channel_id, message_id)`
+    /// set by clicking a reply reference line. Consumed by the chat feed once
+    /// the target message is rendered (it is scrolled to and flashed).
+    pub pending_jump: Option<(u64, u64)>,
+    /// Message currently playing the official jump/mention flash animation:
+    /// `(message_id, animation_start)`.
+    pub flash_message: Option<(u64, Instant)>,
     /// Quick switcher (Ctrl+K) state.
     pub quick_open: bool,
     pub quick_query: String,
@@ -318,6 +343,9 @@ impl Default for Store {
             add_friend_input: String::new(),
             add_friend_busy: false,
             draft_replies: HashMap::new(),
+            editing: None,
+            pending_jump: None,
+            flash_message: None,
             quick_open: false,
             quick_query: String::new(),
             quick_index: 0,
@@ -1058,6 +1086,75 @@ impl Store {
         self.channel_permissions(gid, m.channel_id, me.id) & PERM_MANAGE_MESSAGES != 0
     }
 
+    /// Whether the signed-in user authored `m` and may edit its content
+    /// (official client: own, non-system messages).
+    pub fn can_edit_message(&self, m: &Message) -> bool {
+        let Some(me) = self.me.as_ref() else {
+            return false;
+        };
+        me.id == m.author.id && m.is_normal()
+    }
+
+    /// Whether a "Create Thread" action is available for `m` (guild channel,
+    /// normal message, no existing thread attached).
+    pub fn can_start_thread_from(&self, m: &Message) -> bool {
+        let guild_id = self
+            .channels
+            .get(&m.channel_id)
+            .and_then(|c| c.guild_id)
+            .or(self.selected_guild);
+        guild_id.is_some()
+            && !self.threads.contains_key(&m.channel_id)
+            && m.thread.is_none()
+            && m.is_normal()
+    }
+
+    pub fn find_message(&self, channel_id: u64, message_id: u64) -> Option<Message> {
+        self.messages
+            .get(&channel_id)
+            .and_then(|l| l.iter().find(|m| m.id == message_id))
+            .cloned()
+    }
+
+    /// Canonical Discord message URL used by "Copy Message Link".
+    pub fn message_link(&self, m: &Message) -> String {
+        let scope = self
+            .channels
+            .get(&m.channel_id)
+            .and_then(|c| c.guild_id)
+            .map(|g| g.to_string())
+            .unwrap_or_else(|| "@me".to_string());
+        format!("https://discord.com/channels/{scope}/{}/{}", m.channel_id, m.id)
+    }
+
+    /// Locally mark a channel unread (the "Mark Unread" menu action).
+    pub fn mark_message_unread(&mut self, channel_id: u64, _message_id: u64) {
+        self.unread_channels.insert(channel_id);
+    }
+
+    /// Apply a successful pin/unpin to the cached message and pins list.
+    pub fn apply_pinned(&mut self, channel_id: u64, message_id: u64, pinned: bool) {
+        let mut target = None;
+        if let Some(list) = self.messages.get_mut(&channel_id) {
+            if let Some(m) = list.iter_mut().find(|m| m.id == message_id) {
+                m.pinned = pinned;
+                target = Some(m.clone());
+            }
+        }
+        if pinned {
+            if let Some(m) = target {
+                let pins = self.pins.entry(channel_id).or_default();
+                if let Some(existing) = pins.iter_mut().find(|p| p.id == message_id) {
+                    *existing = m;
+                } else {
+                    pins.push(m);
+                }
+            }
+        } else if let Some(pins) = self.pins.get_mut(&channel_id) {
+            pins.retain(|p| p.id != message_id);
+        }
+    }
+
     /// Drop every local trace of a deleted message (feed, pins, reply draft,
     /// mentions inbox, pending confirmation) so the UI updates at once.
     pub fn forget_message(&mut self, channel_id: u64, message_id: u64) {
@@ -1066,6 +1163,19 @@ impl Store {
         }
         if self.draft_replies.get(&channel_id) == Some(&message_id) {
             self.draft_replies.remove(&channel_id);
+        }
+        if self
+            .editing
+            .as_ref()
+            .is_some_and(|e| e.channel_id == channel_id && e.message_id == message_id)
+        {
+            self.editing = None;
+        }
+        if self.pending_jump == Some((channel_id, message_id)) {
+            self.pending_jump = None;
+        }
+        if self.flash_message.is_some_and(|(id, _)| id == message_id) {
+            self.flash_message = None;
         }
         if let Some(list) = self.pins.get_mut(&channel_id) {
             list.retain(|m| m.id != message_id);

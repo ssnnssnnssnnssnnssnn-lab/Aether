@@ -22,6 +22,11 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             account_panel(app, ctx, anchor, status_open)
         }
         Some(Popout::AudioMenu { input, anchor }) => audio_menu(app, ctx, input, anchor),
+        Some(Popout::MessageMenu {
+            channel_id,
+            message_id,
+            at,
+        }) => message_menu(app, ctx, channel_id, message_id, at),
         None => {}
     }
 }
@@ -120,6 +125,298 @@ fn status_menu_draw(
         }
     }
     picked
+}
+
+pub const MESSAGE_MENU_WIDTH: f32 = 220.0;
+const MSG_MENU_PAD: f32 = 8.0;
+const MSG_MENU_ROW_H: f32 = 32.0;
+const MSG_MENU_SEP_H: f32 = 17.0;
+const MSG_MENU_QUICK_H: f32 = 40.0;
+
+#[derive(Clone, Copy)]
+enum MsgMenuAction {
+    AddReaction,
+    Edit,
+    Reply,
+    Thread,
+    CopyText,
+    Pin(bool),
+    MarkUnread,
+    CopyLink,
+    Delete,
+}
+
+enum MsgMenuEntry {
+    QuickRow(Vec<&'static str>),
+    Separator,
+    Item {
+        action: MsgMenuAction,
+        icon: Icon,
+        label: &'static str,
+        danger: bool,
+    },
+}
+
+/// Official message "More" dropdown: the three-dot button in the hover bar
+/// opens the full message context menu (`navId: "message-actions"` in build
+/// 698700, module 194085 -> module 340579). Order mirrors the official menu
+/// groups: quick reaction emoji row, reaction/edit/reply/thread actions,
+/// clipboard/pin/unread/link actions, and Delete in the danger group.
+fn message_menu(
+    app: &mut AetherApp,
+    ctx: &egui::Context,
+    channel_id: u64,
+    message_id: u64,
+    at: Pos2,
+) {
+    let Some(m) = app.store.find_message(channel_id, message_id) else {
+        app.store.popout = None;
+        return;
+    };
+    let can_edit = app.store.can_edit_message(&m);
+    let can_delete = app.store.can_delete_message(&m);
+    let can_thread = app.store.can_start_thread_from(&m);
+
+    let mut entries: Vec<MsgMenuEntry> = Vec::new();
+    let quick: Vec<&'static str> = ["100", "laughing", "sparkling_heart"]
+        .iter()
+        .filter_map(|name| crate::assets::shortcode_to_unicode(name))
+        .collect();
+    if !quick.is_empty() {
+        entries.push(MsgMenuEntry::QuickRow(quick));
+        entries.push(MsgMenuEntry::Separator);
+    }
+    entries.push(MsgMenuEntry::Item {
+        action: MsgMenuAction::AddReaction,
+        icon: Icon::Emoji,
+        label: "Add Reaction",
+        danger: false,
+    });
+    if can_edit {
+        entries.push(MsgMenuEntry::Item {
+            action: MsgMenuAction::Edit,
+            icon: Icon::Pencil,
+            label: "Edit Message",
+            danger: false,
+        });
+    }
+    entries.push(MsgMenuEntry::Item {
+        action: MsgMenuAction::Reply,
+        icon: Icon::Reply,
+        label: "Reply",
+        danger: false,
+    });
+    if can_thread {
+        entries.push(MsgMenuEntry::Item {
+            action: MsgMenuAction::Thread,
+            icon: Icon::Threads,
+            label: "Create Thread",
+            danger: false,
+        });
+    }
+    entries.push(MsgMenuEntry::Separator);
+    if !m.content.trim().is_empty() {
+        entries.push(MsgMenuEntry::Item {
+            action: MsgMenuAction::CopyText,
+            icon: Icon::Copy,
+            label: "Copy Text",
+            danger: false,
+        });
+    }
+    entries.push(MsgMenuEntry::Item {
+        action: MsgMenuAction::Pin(!m.pinned),
+        icon: Icon::Pin,
+        label: if m.pinned { "Unpin Message" } else { "Pin Message" },
+        danger: false,
+    });
+    entries.push(MsgMenuEntry::Item {
+        action: MsgMenuAction::MarkUnread,
+        icon: Icon::MarkUnread,
+        label: "Mark Unread",
+        danger: false,
+    });
+    entries.push(MsgMenuEntry::Item {
+        action: MsgMenuAction::CopyLink,
+        icon: Icon::Link,
+        label: "Copy Message Link",
+        danger: false,
+    });
+    if can_delete {
+        entries.push(MsgMenuEntry::Separator);
+        entries.push(MsgMenuEntry::Item {
+            action: MsgMenuAction::Delete,
+            icon: Icon::Trash,
+            label: "Delete",
+            danger: true,
+        });
+    }
+
+    let h = MSG_MENU_PAD * 2.0
+        + entries
+            .iter()
+            .map(|e| match e {
+                MsgMenuEntry::QuickRow(_) => MSG_MENU_QUICK_H,
+                MsgMenuEntry::Separator => MSG_MENU_SEP_H,
+                MsgMenuEntry::Item { .. } => MSG_MENU_ROW_H,
+            })
+            .sum::<f32>();
+    let pos = clamp_to_screen(ctx, at, MESSAGE_MENU_WIDTH, h);
+    let panel = Rect::from_min_size(pos, Vec2::new(MESSAGE_MENU_WIDTH, h));
+    let default_fg = theme::c(0xc5c6ca);
+    let danger_fg = theme::c(0xffa09b);
+
+    egui::Area::new(Id::new("message-menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            if click_away(ctx, ui, panel) {
+                app.store.popout = None;
+            }
+            super::user_panel::draw_menu_panel(ui.painter(), panel);
+            let mut y = panel.top() + MSG_MENU_PAD;
+            for (idx, entry) in entries.iter().enumerate() {
+                match entry {
+                    MsgMenuEntry::Separator => {
+                        ui.painter().line_segment(
+                            [
+                                Pos2::new(panel.left() + MSG_MENU_PAD, y + 8.0),
+                                Pos2::new(panel.right() - MSG_MENU_PAD, y + 8.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, theme::rgba(0x97979f, 20)),
+                        );
+                        y += MSG_MENU_SEP_H;
+                    }
+                    MsgMenuEntry::QuickRow(emojis) => {
+                        let row = Rect::from_min_size(
+                            Pos2::new(panel.left() + MSG_MENU_PAD, y),
+                            Vec2::new(panel.width() - MSG_MENU_PAD * 2.0, MSG_MENU_QUICK_H),
+                        );
+                        let cell_w = row.width() / emojis.len().max(1) as f32;
+                        for (i, emoji) in emojis.iter().enumerate() {
+                            let br = Rect::from_min_size(
+                                Pos2::new(row.left() + i as f32 * cell_w + 4.0, row.top() + 4.0),
+                                Vec2::new(cell_w - 8.0, MSG_MENU_QUICK_H - 8.0),
+                            );
+                            let resp = ui
+                                .interact(
+                                    br,
+                                    Id::new("msg-menu-quick").with(idx).with(i),
+                                    Sense::click(),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.hovered() {
+                                theme::round_rect(ui.painter(), br, 8.0, theme::rgba(0x97979f, 31));
+                            }
+                            let mut drawn = false;
+                            if let Some(e) = crate::assets::emoji_for_unicode(emoji) {
+                                let url = crate::assets::emoji_url(&e.file);
+                                app.textures.request(&url);
+                                if let Some(tex) = app.textures.get(&url) {
+                                    let r = Rect::from_center_size(
+                                        br.center(),
+                                        Vec2::splat(22.0),
+                                    );
+                                    ui.painter().image(
+                                        tex.id(),
+                                        r,
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                    drawn = true;
+                                }
+                            }
+                            if !drawn {
+                                ui.painter().text(
+                                    br.center(),
+                                    Align2::CENTER_CENTER,
+                                    emoji,
+                                    FontId::proportional(18.0),
+                                    default_fg,
+                                );
+                            }
+                            let resp = resp.on_hover_text(format!("React with {emoji}"));
+                            if resp.clicked() {
+                                app.toggle_reaction(channel_id, message_id, emoji);
+                                app.store.popout = None;
+                            }
+                        }
+                        y += MSG_MENU_QUICK_H;
+                    }
+                    MsgMenuEntry::Item {
+                        action,
+                        icon,
+                        label,
+                        danger,
+                    } => {
+                        let row = Rect::from_min_size(
+                            Pos2::new(panel.left() + MSG_MENU_PAD, y),
+                            Vec2::new(panel.width() - MSG_MENU_PAD * 2.0, MSG_MENU_ROW_H),
+                        );
+                        let fg = if *danger { danger_fg } else { default_fg };
+                        let resp = super::user_panel::menu_row(
+                            ui,
+                            Id::new("msg-menu-item").with(idx),
+                            row,
+                            *icon,
+                            label,
+                            fg,
+                        );
+                        if resp.clicked() {
+                            match *action {
+                                MsgMenuAction::AddReaction => {
+                                    app.store.popout = Some(Popout::EmojiPicker {
+                                        at: Pos2::new(
+                                            (panel.left() - 424.0).max(12.0),
+                                            (panel.top() + 8.0).min(400.0),
+                                        ),
+                                        react_to: Some(message_id),
+                                    });
+                                    ui.ctx()
+                                        .request_repaint();
+                                    return;
+                                }
+                                MsgMenuAction::Edit => {
+                                    app.start_edit_message(channel_id, message_id);
+                                }
+                                MsgMenuAction::Reply => {
+                                    app.store.draft_replies.insert(channel_id, message_id);
+                                    app.store.popout = None;
+                                }
+                                MsgMenuAction::Thread => {
+                                    app.store.popout = None;
+                                    app.open_new_thread(channel_id, Some(message_id));
+                                }
+                                MsgMenuAction::CopyText => {
+                                    ui.ctx().copy_text(m.content.clone());
+                                    app.store
+                                        .push_toast(aether_net::ToastKind::Info, "Copied text");
+                                    app.store.popout = None;
+                                }
+                                MsgMenuAction::Pin(pinned) => {
+                                    app.toggle_pin_message(channel_id, message_id, pinned);
+                                }
+                                MsgMenuAction::MarkUnread => {
+                                    app.mark_message_unread(channel_id, message_id);
+                                }
+                                MsgMenuAction::CopyLink => {
+                                    ui.ctx().copy_text(app.store.message_link(&m));
+                                    app.store.push_toast(
+                                        aether_net::ToastKind::Info,
+                                        "Message link copied",
+                                    );
+                                    app.store.popout = None;
+                                }
+                                MsgMenuAction::Delete => {
+                                    app.request_delete_message(channel_id, message_id);
+                                }
+                            }
+                            app.store.popout = None;
+                        }
+                        y += MSG_MENU_ROW_H;
+                    }
+                }
+            }
+        });
 }
 
 /// Account status menu opened from the legacy/debug status state: Online /
