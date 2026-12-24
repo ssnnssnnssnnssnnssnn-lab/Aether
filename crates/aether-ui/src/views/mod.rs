@@ -1,6 +1,7 @@
 //! UI views: each file renders one region of the Discord-style layout.
 
 pub mod add_server;
+pub mod call;
 pub mod channel_sidebar;
 pub mod chat;
 pub mod delete_confirm;

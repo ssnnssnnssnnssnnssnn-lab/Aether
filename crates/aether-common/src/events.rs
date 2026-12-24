@@ -53,6 +53,23 @@ pub enum UiEvent {
         user_id: u64,
         name: Option<String>,
     },
+    /// Gateway `CALL_CREATE` / `CALL_UPDATE` / `CALL_DELETE` for a DM/group
+    /// call. `ringing` lists the user ids currently being rung.
+    CallUpdate {
+        channel_id: u64,
+        ringing: Vec<u64>,
+        deleted: bool,
+    },
+    /// Gateway `VOICE_STATE_UPDATE` for a user joining/updating/leaving a
+    /// voice call (used to drive the DM call panel).
+    VoiceStateUpdate {
+        guild_id: Option<u64>,
+        channel_id: Option<u64>,
+        user_id: u64,
+        self_mute: bool,
+        self_deaf: bool,
+        self_video: bool,
+    },
     PresenceUpdate {
         user_id: u64,
         status: PresenceStatus,
@@ -370,6 +387,15 @@ pub enum Command {
     SetStatus {
         status: String,
         custom_status: Option<CustomStatus>,
+    },
+    /// Gateway op 4 Voice State Update — join a DM voice/video call
+    /// (`channel_id: Some(dm_id)`) or leave/disconnect (`None`).
+    VoiceStateUpdate {
+        guild_id: Option<u64>,
+        channel_id: Option<u64>,
+        self_mute: bool,
+        self_deaf: bool,
+        self_video: bool,
     },
     /// A page request relayed from the embedded login WebView (RustCord-style
     /// XHR/fetch proxying): the net actor performs it as the client itself.

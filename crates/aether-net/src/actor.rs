@@ -531,6 +531,32 @@ fn handle_command(
             }
         }
 
+        Command::VoiceStateUpdate {
+            guild_id,
+            channel_id,
+            self_mute,
+            self_deaf,
+            self_video,
+        } => {
+            // Gateway op 4: `{guild_id: null, channel_id: dm_id, self_mute,
+            // self_deaf, self_video}` starts a DM call (and rings the other
+            // participants); `channel_id: null` disconnects. For guild calls
+            // `guild_id` is included as a string.
+            if let Some(s) = session.as_ref() {
+                let _ = s.gw_tx.send(json!({
+                    "op": 4,
+                    "d": {
+                        "guild_id": guild_id.map(|g| g.to_string()),
+                        "channel_id": channel_id.map(|c| c.to_string()),
+                        "self_mute": self_mute,
+                        "self_deaf": self_deaf,
+                        "self_video": self_video,
+                        "self_stream": false,
+                    }
+                }));
+            }
+        }
+
         Command::CreateThread { channel_id, message_id, name } => {
             let rest = rest.clone();
             let ev = ev.clone();

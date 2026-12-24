@@ -521,6 +521,42 @@ async fn dispatch(t: &str, d: &Value, ev: &flume::Sender<UiEvent>, state: &mut S
             }
         }
         "PRESENCE_UPDATE" => emit_presence(d, ev),
+        "CALL_CREATE" | "CALL_UPDATE" => {
+            if let Some(channel_id) = json_u64(&d["channel_id"]) {
+                let ringing: Vec<u64> = d["ringing"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(json_u64).collect())
+                    .unwrap_or_default();
+                let _ = ev.send(UiEvent::CallUpdate {
+                    channel_id,
+                    ringing,
+                    deleted: false,
+                });
+            }
+        }
+        "CALL_DELETE" => {
+            if let Some(channel_id) = json_u64(&d["channel_id"]) {
+                let _ = ev.send(UiEvent::CallUpdate {
+                    channel_id,
+                    ringing: Vec::new(),
+                    deleted: true,
+                });
+            }
+        }
+        "VOICE_STATE_UPDATE" => {
+            if let Some(user_id) = json_u64(&d["user_id"]) {
+                let _ = ev.send(UiEvent::VoiceStateUpdate {
+                    guild_id: json_u64(&d["guild_id"]),
+                    channel_id: json_u64(&d["channel_id"]),
+                    user_id,
+                    self_mute: d["self_mute"].as_bool().unwrap_or(false)
+                        || d["mute"].as_bool().unwrap_or(false),
+                    self_deaf: d["self_deaf"].as_bool().unwrap_or(false)
+                        || d["deaf"].as_bool().unwrap_or(false),
+                    self_video: d["self_video"].as_bool().unwrap_or(false),
+                });
+            }
+        }
         "THREAD_CREATE" | "THREAD_UPDATE" => match serde_json::from_value::<Channel>(d.clone()) {
             Ok(thread) => {
                 let _ = ev.send(UiEvent::ThreadUpsert(thread));

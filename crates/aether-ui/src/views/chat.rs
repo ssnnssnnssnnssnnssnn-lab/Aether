@@ -177,12 +177,23 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         tools_left = r.left();
         let resp = ui.interact(r, Id::new("tool").with(i), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+        let call_here = channel_id.is_some_and(|cid| {
+            app.store
+                .call
+                .as_ref()
+                .is_some_and(|c| c.channel_id == cid)
+        });
         let active = (*icon == Icon::Users && channel.as_ref().map(|c| c.is_dm()).unwrap_or(false)
             && app.store.dm_profile_visible)
             || (*icon == Icon::Users && !is_dm && !channel.is_none() && app.store.members_visible)
             || (*icon == Icon::Pin && app.store.pins_open)
             || (*icon == Icon::Threads && app.store.threads_open)
-            || (*icon == Icon::Inbox && app.store.inbox_open);
+            || (*icon == Icon::Inbox && app.store.inbox_open)
+            || (call_here
+                && ((*icon == Icon::Video
+                    && app.store.call.as_ref().is_some_and(|c| c.video))
+                    || (*icon == Icon::Phone
+                        && app.store.call.as_ref().is_some_and(|c| !c.video))));
         let fg = if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED };
         if resp.hovered() {
             theme::round_rect(ui.painter(), r, 4.0, theme::c(0x3a3c42));
@@ -254,10 +265,19 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     }
                 }
                 Icon::Phone | Icon::Video => {
-                    app.store.push_toast(
-                        aether_net::ToastKind::Info,
-                        "Voice & video calls aren't available in this build",
-                    );
+                    if let Some(cid) = channel_id {
+                        let video = *icon == Icon::Video;
+                        let same_call = app
+                            .store
+                            .call
+                            .as_ref()
+                            .is_some_and(|c| c.channel_id == cid && c.phase != crate::store::CallPhase::Incoming);
+                        if same_call {
+                            app.end_call();
+                        } else {
+                            app.start_call(cid, video);
+                        }
+                    }
                 }
                 Icon::AddUser => {
                     app.store.push_toast(

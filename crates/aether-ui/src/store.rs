@@ -111,6 +111,43 @@ pub struct GifPreview {
     pub height: u32,
 }
 
+/// DM/group voice or video call phase shown by the call panel.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CallPhase {
+    /// We started the call and are waiting for someone to answer.
+    Outgoing,
+    /// Someone is calling us (`ringing` contains our id).
+    Incoming,
+    /// We accepted/were connected and are waiting for the gateway's voice
+    /// state confirmation.
+    Connecting,
+    /// Connected to the call.
+    Active,
+}
+
+/// Live state for the DM/group call panel. `channel_id` is the DM/group DM
+/// channel id; `participants`/`ringing` are Discord user ids.
+#[derive(Clone)]
+pub struct CallState {
+    pub channel_id: u64,
+    pub video: bool,
+    pub phase: CallPhase,
+    /// When the call became active (drives the duration timer).
+    pub started: Option<Instant>,
+    /// When the call/ring started (ring timeout + demo auto-answer).
+    pub opened_at: Instant,
+    pub participants: Vec<u64>,
+    pub ringing: Vec<u64>,
+}
+
+impl CallState {
+    pub fn elapsed_secs(&self) -> u64 {
+        self.started
+            .map(|t| t.elapsed().as_secs())
+            .unwrap_or(0)
+    }
+}
+
 /// Pending "Delete Message" confirmation (Discord asks before deleting a
 /// message; the modal is rendered by `views::delete_confirm`).
 #[derive(Clone)]
@@ -259,6 +296,8 @@ pub struct Store {
     pub popout: Option<Popout>,
     /// Message awaiting delete confirmation (modal dialog).
     pub pending_delete: Option<PendingDelete>,
+    /// Active DM/group voice or video call (ringing, connecting or connected).
+    pub call: Option<CallState>,
     pub toasts: Vec<Toast>,
     pub collapsed_categories: HashSet<u64>,
     pub spoilers_revealed: HashSet<u64>,
@@ -363,6 +402,7 @@ impl Default for Store {
             harvest_error: None,
             popout: None,
             pending_delete: None,
+            call: None,
             toasts: Vec::new(),
             collapsed_categories: HashSet::new(),
             spoilers_revealed: HashSet::new(),

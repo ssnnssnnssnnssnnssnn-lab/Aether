@@ -354,12 +354,14 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
 
             if mute_clicked {
                 app.store.toggle_self_mute();
+                app.sync_call_flags();
                 if matches!(app.store.popout, Some(Popout::AudioMenu { .. })) {
                     app.store.popout = None;
                 }
             }
             if deaf_clicked {
                 app.store.toggle_self_deaf();
+                app.sync_call_flags();
                 if matches!(app.store.popout, Some(Popout::AudioMenu { .. })) {
                     app.store.popout = None;
                 }

@@ -296,6 +296,28 @@ impl AetherApp {
                     }
                 }
             }
+            if ui.split(',').any(|f| f == "call" || f == "call_video") {
+                // Review state: DM call panel (ringing by default; demo
+                // auto-answers after 1.4s when no interaction is needed).
+                let dm_id = 940_000_000_000_000_001u64;
+                store.selected_guild = None;
+                store.selected_channel = Some(dm_id);
+                let video = ui.split(',').any(|f| f == "call_video");
+                let ringing = store
+                    .channels
+                    .get(&dm_id)
+                    .map(|c| c.recipients.iter().map(|u| u.id).collect())
+                    .unwrap_or_default();
+                store.call = Some(crate::store::CallState {
+                    channel_id: dm_id,
+                    video,
+                    phase: crate::store::CallPhase::Outgoing,
+                    started: None,
+                    opened_at: std::time::Instant::now(),
+                    participants: Vec::new(),
+                    ringing,
+                });
+            }
             if ui.split(',').any(|f| f == "group") {
                 // Home context: the unnamed demo group DM (titled by its
                 // recipients; composite PFP + group profile panel).
@@ -1245,6 +1267,170 @@ impl AetherApp {
         }
     }
 
+    // ── DM / group voice & video calls ──────────────────────────────────
+
+    fn send_voice_state(&self, channel_id: Option<u64>, video: bool) {
+        if self.store.demo {
+            return;
+        }
+        self.command(Command::VoiceStateUpdate {
+            guild_id: None,
+            channel_id,
+            self_mute: self.store.self_mute || self.store.self_deaf,
+            self_deaf: self.store.self_deaf,
+            self_video: video,
+        });
+    }
+
+    /// Start an outgoing voice/video call in a DM or group DM. Sends the
+    /// official Gateway op 4 Voice State Update (`channel_id = dm id`,
+    /// `guild_id = null`) which creates the call and rings the recipients.
+    pub fn start_call(&mut self, channel_id: u64, video: bool) {
+        let Some(ch) = self.store.channels.get(&channel_id).cloned() else {
+            return;
+        };
+        if !ch.is_dm() {
+            return;
+        }
+        if self
+            .store
+            .call
+            .as_ref()
+            .is_some_and(|c| c.channel_id == channel_id)
+        {
+            return;
+        }
+        if self.store.call.is_some() {
+            self.end_call();
+        }
+        let ringing: Vec<u64> = ch.recipients.iter().map(|u| u.id).collect();
+        self.store.call = Some(crate::store::CallState {
+            channel_id,
+            video,
+            phase: crate::store::CallPhase::Outgoing,
+            started: None,
+            opened_at: std::time::Instant::now(),
+            participants: Vec::new(),
+            ringing,
+        });
+        self.send_voice_state(Some(channel_id), video);
+    }
+
+    /// Re-send op 4 after mute/deafen/video changes while connected.
+    pub fn sync_call_flags(&mut self) {
+        if let Some(call) = self.store.call.clone() {
+            if call.phase != crate::store::CallPhase::Incoming {
+                self.send_voice_state(Some(call.channel_id), call.video);
+            }
+        }
+    }
+
+    /// Accept an incoming call: send op 4 to join the DM voice channel.
+    pub fn accept_call(&mut self) {
+        let Some(call) = self.store.call.clone() else {
+            return;
+        };
+        if call.phase != crate::store::CallPhase::Incoming {
+            return;
+        }
+        if let Some(c) = self.store.call.as_mut() {
+            c.phase = crate::store::CallPhase::Connecting;
+            c.opened_at = std::time::Instant::now();
+        }
+        if self.store.demo {
+            let participants = self
+                .store
+                .channels
+                .get(&call.channel_id)
+                .map(|ch| ch.recipients.iter().map(|u| u.id).collect::<Vec<_>>())
+                .unwrap_or_default();
+            if let Some(c) = self.store.call.as_mut() {
+                c.phase = crate::store::CallPhase::Active;
+                c.started = Some(std::time::Instant::now());
+                c.ringing.clear();
+                c.participants = participants;
+                if let Some(me) = self.store.me.as_ref() {
+                    c.participants.push(me.id);
+                }
+            }
+        } else {
+            self.send_voice_state(Some(call.channel_id), call.video);
+        }
+    }
+
+    /// Decline an incoming call (clears the ring and tells Discord we left).
+    pub fn decline_call(&mut self) {
+        let incoming = self
+            .store
+            .call
+            .as_ref()
+            .is_some_and(|c| c.phase == crate::store::CallPhase::Incoming);
+        self.store.call = None;
+        if incoming {
+            self.send_voice_state(None, false);
+        }
+    }
+
+    /// Toggle video during a call.
+    pub fn toggle_call_video(&mut self) {
+        let video = if let Some(call) = self.store.call.as_mut() {
+            call.video = !call.video;
+            call.video
+        } else {
+            return;
+        };
+        let channel = self.store.call.as_ref().map(|c| c.channel_id);
+        self.send_voice_state(channel, video);
+    }
+
+    /// Hang up / cancel an outgoing call (Gateway op 4 with channel_id null).
+    pub fn end_call(&mut self) {
+        if let Some(call) = self.store.call.take() {
+            if call.phase != crate::store::CallPhase::Incoming {
+                self.send_voice_state(None, false);
+            }
+        }
+    }
+
+    /// Demo-mode auto answer + ring timeout driver.
+    fn tick_call(&mut self) {
+        let Some(call) = self.store.call.clone() else {
+            return;
+        };
+        if self.store.demo && call.phase == crate::store::CallPhase::Outgoing {
+            if call.opened_at.elapsed().as_millis() >= 1400 {
+                let recipients = self
+                    .store
+                    .channels
+                    .get(&call.channel_id)
+                    .map(|ch| ch.recipients.iter().map(|u| u.id).collect::<Vec<_>>())
+                    .unwrap_or_default();
+                if let Some(c) = self.store.call.as_mut() {
+                    c.phase = crate::store::CallPhase::Active;
+                    c.started = Some(std::time::Instant::now());
+                    c.ringing.clear();
+                    c.participants = recipients;
+                    if let Some(me) = self.store.me.as_ref() {
+                        c.participants.push(me.id);
+                    }
+                }
+            }
+        }
+        if matches!(
+            call.phase,
+            crate::store::CallPhase::Outgoing | crate::store::CallPhase::Incoming
+        ) && call.opened_at.elapsed().as_secs() >= 35
+        {
+            if call.phase == crate::store::CallPhase::Incoming {
+                self.store.call = None;
+                self.store.push_toast(ToastKind::Info, "Missed call");
+            } else {
+                self.end_call();
+                self.store.push_toast(ToastKind::Info, "No answer");
+            }
+        }
+    }
+
     /// Actually delete a message (called once the confirmation dialog is
     /// accepted, or programmatically). Demo mode removes the local copy at
     /// once; live mode sends the REST delete and drops the message when the
@@ -1966,6 +2152,126 @@ impl AetherApp {
                     .or_default()
                     .insert(user_id, std::time::Instant::now());
             }
+            UiEvent::CallUpdate {
+                channel_id,
+                ringing,
+                deleted,
+            } => {
+                if deleted {
+                    if self
+                        .store
+                        .call
+                        .as_ref()
+                        .is_some_and(|c| c.channel_id == channel_id)
+                    {
+                        let was_active = self
+                            .store
+                            .call
+                            .as_ref()
+                            .is_some_and(|c| c.phase == crate::store::CallPhase::Active);
+                        self.store.call = None;
+                        if was_active {
+                            self.store.push_toast(ToastKind::Info, "Call ended");
+                        }
+                    }
+                } else {
+                    let me_id = self.store.me.as_ref().map(|m| m.id);
+                    let same = self
+                        .store
+                        .call
+                        .as_ref()
+                        .is_some_and(|c| c.channel_id == channel_id);
+                    if same {
+                        if let Some(call) = self.store.call.as_mut() {
+                            if call.phase == crate::store::CallPhase::Outgoing
+                                && ringing.is_empty()
+                            {
+                                call.phase = crate::store::CallPhase::Connecting;
+                            }
+                            call.ringing = ringing.clone();
+                        }
+                    } else if let Some(me) = me_id {
+                        if ringing.contains(&me) {
+                            let busy = self
+                                .store
+                                .call
+                                .as_ref()
+                                .is_some_and(|c| c.phase == crate::store::CallPhase::Active);
+                            if !busy {
+                                self.store.call = Some(crate::store::CallState {
+                                    channel_id,
+                                    video: false,
+                                    phase: crate::store::CallPhase::Incoming,
+                                    started: None,
+                                    opened_at: std::time::Instant::now(),
+                                    participants: Vec::new(),
+                                    ringing,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            UiEvent::VoiceStateUpdate {
+                guild_id: _,
+                channel_id,
+                user_id,
+                self_mute: _,
+                self_deaf: _,
+                self_video,
+            } => {
+                let me_id = self.store.me.as_ref().map(|m| m.id);
+                if Some(user_id) == me_id {
+                    match channel_id {
+                        Some(cid) => {
+                            if let Some(call) = self.store.call.as_mut() {
+                                if call.channel_id == cid {
+                                    if call.phase != crate::store::CallPhase::Active {
+                                        call.phase = crate::store::CallPhase::Active;
+                                        call.started = Some(std::time::Instant::now());
+                                    }
+                                    call.video = self_video;
+                                    call.ringing.retain(|id| *id != user_id);
+                                    if !call.participants.contains(&user_id) {
+                                        call.participants.push(user_id);
+                                    }
+                                }
+                            } else if self
+                                .store
+                                .channels
+                                .get(&cid)
+                                .is_some_and(|ch| ch.is_dm())
+                            {
+                                self.store.call = Some(crate::store::CallState {
+                                    channel_id: cid,
+                                    video: self_video,
+                                    phase: crate::store::CallPhase::Active,
+                                    started: Some(std::time::Instant::now()),
+                                    opened_at: std::time::Instant::now(),
+                                    participants: vec![user_id],
+                                    ringing: Vec::new(),
+                                });
+                            }
+                        }
+                        None => {
+                            if self.store.call.as_ref().is_some_and(|c| {
+                                c.phase != crate::store::CallPhase::Incoming
+                            }) {
+                                self.store.call = None;
+                            }
+                        }
+                    }
+                } else if let Some(cid) = channel_id {
+                    if let Some(call) = self.store.call.as_mut() {
+                        if call.channel_id == cid {
+                            if !call.participants.contains(&user_id) {
+                                call.participants.push(user_id);
+                            }
+                            call.ringing.retain(|id| *id != user_id);
+                        }
+                    }
+                }
+            }
             UiEvent::PresenceUpdate { user_id, status, custom_status, activities } => {
                 // Presence updates from other clients for our own account
                 // (e.g. status changed in the official client) keep the
@@ -2435,6 +2741,7 @@ impl eframe::App for AetherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // 1. drain background events
         self.poll_events();
+        self.tick_call();
 
         // 2. upload finished image decodes
         self.textures.pump(ctx);
@@ -2561,6 +2868,9 @@ impl eframe::App for AetherApp {
         if self.store.quick_open && self.store.mode == Mode::Main && !self.store.settings_open {
             views::quick_switcher::show(self, ctx);
         }
+        if self.store.call.is_some() && self.store.mode == Mode::Main {
+            views::call::show(self, ctx);
+        }
         toasts::show(self, ctx);
         // frameless-window edge resize sensors sit above everything
         views::title_bar::resize_edges(ctx);
@@ -2584,12 +2894,14 @@ impl eframe::App for AetherApp {
             self.store.flash_message = None;
         }
         let flashing = self.store.flash_message.is_some();
+        let in_call = self.store.call.is_some();
         let ticking = self.login_page.is_some()
             || login_waiting
             || !self.store.typing.is_empty()
             || matches!(self.store.gateway, GatewayState::Connected | GatewayState::Connecting)
             || self.store.demo
             || flashing
+            || in_call
             || self.store.toasts.iter().any(|t| t.born.elapsed().as_secs_f32() < 4.0)
             || self.store.login.qr_url.is_some();
         if ticking {
@@ -2599,6 +2911,8 @@ impl eframe::App for AetherApp {
             // next mouse/keyboard event to wake egui.
             let ms = if flashing {
                 16
+            } else if in_call {
+                100
             } else if login_waiting || self.login_page.is_some() {
                 50
             } else {

@@ -115,6 +115,34 @@ pub fn install_fonts(ctx: &Context) {
         fallback.push("emoji-icon-font".into());
     }
 
+    // Official Discord's CSS font stacks fall back to the operating system's
+    // sans-serif fonts (`Helvetica Neue`, `Helvetica`, `Arial`, plus per-script
+    // Windows fonts for CJK / Thai / Indic / symbols). Load the equivalent
+    // Windows system faces at runtime (no redistribution needed) so names and
+    // status text in any script or Mathematical/Symbol Unicode block render
+    // instead of tofu boxes.
+    let system_fallbacks: &[(&str, &[&str])] = &[
+        ("sys_segoeui", &["segoeui.ttf"]),
+        ("sys_seguisym", &["seguisym.ttf"]),
+        ("sys_seguiemj", &["seguiemj.ttf"]),
+        ("sys_segoeuib", &["segoeuib.ttf"]),
+        ("sys_malgun", &["malgun.ttf"]),
+        ("sys_yugoth", &["YuGothR.ttc"]),
+        ("sys_msyh", &["msyh.ttc"]),
+        ("sys_nirmala", &["Nirmala.ttc"]),
+        ("sys_leelawadee", &["Leelawadee UI.ttf", "LeelawUI.ttf", "LeelaUIb.ttf"]),
+        ("sys_ebrima", &["ebrima.ttf"]),
+        ("sys_gadugi", &["gadugi.ttf"]),
+        ("sys_arial", &["arial.ttf"]),
+        ("sys_simsun", &["simsun.ttc"]),
+    ];
+    for (key, candidates) in system_fallbacks {
+        if let Some(data) = load_system_font(candidates) {
+            defs.font_data.insert((*key).to_string(), Arc::new(data));
+            fallback.push((*key).to_string());
+        }
+    }
+
     defs.families
         .insert(FontFamily::Proportional, fallback.clone());
     defs.families.insert(
@@ -140,6 +168,29 @@ pub fn install_fonts(ctx: &Context) {
             .insert(FontFamily::Name(Arc::from(*key)), chain);
     }
     ctx.set_fonts(defs);
+}
+
+/// Load a Windows system font from `%WINDIR%\Fonts` (first candidate that
+/// exists). Used only as a glyph fallback after Discord's bundled fonts,
+/// mirroring the official client's CSS `sans-serif` / language font stacks.
+fn load_system_font(candidates: &[&str]) -> Option<FontData> {
+    let windir = std::env::var_os("WINDIR")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"));
+    let dir = windir.join("Fonts");
+    for name in candidates {
+        let path = dir.join(name);
+        if let Ok(bytes) = std::fs::read(&path) {
+            if bytes.len() > 256 {
+                return Some(FontData {
+                    font: std::borrow::Cow::Owned(bytes),
+                    index: 0,
+                    tweak: Default::default(),
+                });
+            }
+        }
+    }
+    None
 }
 
 /// Official display-name font id -> bundled face key.
@@ -654,6 +705,50 @@ mod tests {
         for (key, bytes) in FONT_FILES {
             assert!(bytes.len() > 500, "font {key} missing/empty");
         }
+    }
+
+    #[test]
+    fn multilingual_names_use_windows_fallback_fonts_without_tofu() {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            let samples = [
+                "김민준",     // Korean
+                "你好世界",   // Chinese
+                "こんにちは", // Japanese
+                "مرحبا",      // Arabic
+                "שלום",       // Hebrew
+                "नमस्ते",      // Devanagari
+                "สวัสดี",       // Thai
+                "𝔸𝕩𝕖𝕝",       // Mathematical alphanumeric symbols
+                "★彡",         // Symbols
+                "🙂",          // Emoji
+            ];
+            let latin = ctx.fonts(|f| {
+                f.layout_no_wrap("A".to_string(), FontId::proportional(20.0), Color32::WHITE)
+            });
+            let latin_height = latin.rows[0].glyphs[0].font_impl_height;
+            for text in samples {
+                let galley = ctx.fonts(|f| {
+                    f.layout_no_wrap(
+                        text.to_string(),
+                        FontId::proportional(20.0),
+                        Color32::WHITE,
+                    )
+                });
+                assert!(galley.size().x > 0.0, "sample {text:?} did not layout");
+                // Each non-Latin sample must resolve to a fallback face rather
+                // than gg sans' .notdef box (same face metrics as Latin).
+                if !text.is_ascii() && std::path::Path::new(r"C:\Windows\Fonts\segoeui.ttf").exists() {
+                    let tall = galley
+                        .rows
+                        .iter()
+                        .flat_map(|r| r.glyphs.iter())
+                        .any(|g| (g.font_impl_height - latin_height).abs() > 0.01);
+                    assert!(tall, "sample {text:?} fell back to gg sans .notdef");
+                }
+            }
+        });
     }
 
     #[test]
