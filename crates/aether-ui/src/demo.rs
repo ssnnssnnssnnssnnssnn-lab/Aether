@@ -96,6 +96,11 @@ pub fn seed(store: &mut crate::store::Store) {
     };
     let nyx = User {
         bio: Some("Rust systems tinkerer. Building Aether's networking stack one reconnect at a time.".into()),
+        display_name_styles: Some(aether_models::DisplayNameStyles {
+            font_id: Some(4),       // CHICLE -> Jellybean
+            effect_id: Some(2),     // GRADIENT
+            colors: vec![0xff9de2, 0xa66bff, 0x6ea8ff],
+        }),
         ..u(800_000_000_000_000_101, "nyx.dev", "Nyx")
     };
     let kira = User {
@@ -380,6 +385,20 @@ pub fn seed(store: &mut crate::store::Store) {
             }),
             premium_type: Some(2),
             premium_since: Some("2024-03-18T12:00:00+00:00".into()),
+            connected_accounts: vec![
+                ConnectedAccount {
+                    kind: "github".into(),
+                    id: "1".into(),
+                    name: "nyx-dev".into(),
+                    verified: true,
+                },
+                ConnectedAccount {
+                    kind: "steam".into(),
+                    id: "76561198000000000".into(),
+                    name: "Nyx".into(),
+                    verified: false,
+                },
+            ],
             ..Default::default()
         },
     );

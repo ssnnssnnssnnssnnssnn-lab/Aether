@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{self, Align2, Color32, FontId, Painter, Pos2, Rect, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Id, Painter, Pos2, Rect, Sense, Vec2};
 use eframe::epaint::text::Galley;
 
 use aether_models::{Activity, ConnectedAccount};
@@ -60,16 +60,16 @@ pub fn wrapped(ctx: &egui::Context, text: &str, size: f32, color: Color32, wrap_
     Block::Text { galley }
 }
 
-pub fn draw(app: &AetherApp, painter: &Painter, x: f32, y0: f32, w: f32, blocks: &[Block]) -> f32 {
+pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks: &[Block]) -> f32 {
     let mut y = y0;
     for b in blocks {
         match b {
             Block::Gap(_) => {}
             Block::Divider => {
-                theme::hdivider(painter, y + 5.0, x + 2.0, x + w - 2.0, theme::DIVIDER);
+                theme::hdivider(ui.painter(), y + 5.0, x + 2.0, x + w - 2.0, theme::DIVIDER);
             }
             Block::Label(text) => {
-                painter.text(
+                ui.painter().text(
                     Pos2::new(x + 2.0, y + 1.0),
                     Align2::LEFT_TOP,
                     text,
@@ -79,7 +79,7 @@ pub fn draw(app: &AetherApp, painter: &Painter, x: f32, y0: f32, w: f32, blocks:
             }
             Block::Line { text, size, color } => {
                 theme::text_fit(
-                    painter,
+                    ui.painter(),
                     Pos2::new(x + 2.0, y + *size * 0.5 + 1.0),
                     Align2::LEFT_CENTER,
                     text,
@@ -89,36 +89,109 @@ pub fn draw(app: &AetherApp, painter: &Painter, x: f32, y0: f32, w: f32, blocks:
                 );
             }
             Block::Text { galley } => {
-                painter.galley(Pos2::new(x + 2.0, y), galley.clone(), theme::TEXT_NORMAL);
+                ui.painter()
+                    .galley(Pos2::new(x + 2.0, y), galley.clone(), theme::TEXT_NORMAL);
             }
-            Block::Activity(activity) => draw_activity(app, painter, x, y, w, activity),
+            Block::Activity(activity) => {
+                let painter = ui.painter().clone();
+                draw_activity(app, &painter, x, y, w, activity);
+            }
             Block::Connections(accounts) => {
                 let mut cy = y;
                 for acc in accounts {
                     let row = Rect::from_min_size(Pos2::new(x, cy), Vec2::new(w, 24.0));
-                    theme::round_rect(painter, row, 4.0, theme::c(0x1e1f22));
+                    let url = connection_url(acc);
+                    let clickable = url.is_some();
+                    let resp = ui.interact(
+                        row,
+                        Id::new("profile-connection")
+                            .with(acc.kind.clone())
+                            .with(acc.id.clone()),
+                        if clickable {
+                            Sense::click()
+                        } else {
+                            Sense::hover()
+                        },
+                    );
+                    let resp = if clickable {
+                        resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+                    } else {
+                        resp
+                    };
+                    let hovered = resp.hovered() && clickable;
+                    let bg = if hovered {
+                        theme::rgba(0x97979f, 31)
+                    } else {
+                        theme::c(0x1e1f22)
+                    };
+                    let painter = ui.painter();
+                    theme::round_rect(painter, row, 4.0, bg);
                     let kind = capitalize_kind(&acc.kind);
-                    let mut text = if acc.name.is_empty() {
-                        kind
+                    let text = if acc.name.is_empty() {
+                        kind.clone()
                     } else {
                         format!("{kind} · {}", acc.name)
                     };
-                    if acc.verified {
-                        text.push_str("  ✓");
-                    }
+                    let icon_space = if clickable { 18.0 } else { 0.0 };
+                    let fg = if hovered {
+                        theme::TEXT_BRIGHT
+                    } else {
+                        theme::TEXT_NORMAL
+                    };
                     theme::text_fit(
                         painter,
                         Pos2::new(row.left() + 10.0, row.center().y),
                         Align2::LEFT_CENTER,
                         &text,
                         12.5,
-                        theme::TEXT_NORMAL,
-                        w - 20.0,
+                        fg,
+                        (w - 20.0 - icon_space).max(20.0),
                     );
+                    if acc.verified {
+                        // Draw the verification check as a vector glyph (the
+                        // Unicode ✓ is not part of Discord's bundled fonts).
+                        let tw = theme::measure(painter, &text, FontId::proportional(12.5))
+                            .x
+                            .min((w - 34.0 - icon_space).max(0.0));
+                        crate::icons::draw(
+                            painter,
+                            crate::icons::Icon::Check,
+                            Rect::from_center_size(
+                                Pos2::new(row.left() + 10.0 + tw + 12.0, row.center().y),
+                                Vec2::splat(13.0),
+                            ),
+                            theme::TEXT_MUTED,
+                            1.7,
+                        );
+                    }
+                    if clickable {
+                        crate::icons::draw(
+                            painter,
+                            crate::icons::Icon::Link,
+                            Rect::from_center_size(
+                                Pos2::new(row.right() - 12.0, row.center().y),
+                                Vec2::splat(12.0),
+                            ),
+                            if hovered {
+                                theme::TEXT_BRIGHT
+                            } else {
+                                theme::TEXT_MUTED
+                            },
+                            1.5,
+                        );
+                    }
+                    let resp = resp.on_hover_text(format!("Open {kind} profile"));
+                    let clicked = resp.clicked();
+                    if clicked {
+                        if let Some(url) = url {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                        }
+                    }
                     cy += 28.0;
                 }
             }
             Block::Roles(roles) => {
+                let painter = ui.painter();
                 let mut cx = x + 2.0;
                 for (name, color) in roles {
                     let width = theme::measure(painter, name, FontId::proportional(11.0)).x + 26.0;
@@ -149,6 +222,76 @@ pub fn draw(app: &AetherApp, painter: &Painter, x: f32, y0: f32, w: f32, blocks:
         y += block_height(b);
     }
     y
+}
+
+fn encode_uri(s: &str, keep_colon: bool) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        let unreserved = b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~');
+        if unreserved || (keep_colon && b == b':') {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// External profile URL for a connected account, matching the official
+/// client's platform `getPlatformUserUrl` implementations (build 698700,
+/// platform registry in the web bundle around module `573648`).
+pub fn connection_url(acc: &ConnectedAccount) -> Option<String> {
+    let kind = acc.kind.to_ascii_lowercase();
+    let id = acc.id.trim();
+    let name = acc.name.trim();
+    let url = match kind.as_str() {
+        "twitch" => format!("https://www.twitch.tv/{}", encode_uri(name, false)),
+        "youtube" => format!(
+            "https://www.youtube.com/channel/{}",
+            encode_uri(id, false)
+        ),
+        "bluesky" => format!("https://bsky.app/profile/{}", encode_uri(id, true)),
+        "steam" => format!(
+            "https://steamcommunity.com/profiles/{}",
+            encode_uri(id, false)
+        ),
+        "reddit" => format!("https://www.reddit.com/u/{}", encode_uri(name, false)),
+        "twitter_legacy" => format!("https://twitter.com/{}", encode_uri(name, false)),
+        "twitter" => format!("https://x.com/{}", encode_uri(name, false)),
+        "spotify" => format!(
+            "https://open.spotify.com/user/{}",
+            encode_uri(id, false)
+        ),
+        "github" => format!("https://github.com/{}", encode_uri(name, false)),
+        "roblox" => format!(
+            "https://roblox.com/users/{}/profile",
+            encode_uri(id, false)
+        ),
+        "ebay" => format!("https://www.ebay.com/usr/{}", encode_uri(name, false)),
+        "tiktok" => {
+            if name.is_empty() {
+                return None;
+            }
+            format!("https://www.tiktok.com/@{}", encode_uri(name, false))
+        }
+        "instagram" => format!("https://www.instagram.com/{}", encode_uri(name, false)),
+        "facebook" => format!("https://www.facebook.com/{}", encode_uri(name, false)),
+        "paypal" => {
+            if name.is_empty() {
+                return None;
+            }
+            format!("https://www.paypal.me/{}", encode_uri(name, false))
+        }
+        "skype" => format!("skype:{}?userinfo", encode_uri(id, false)),
+        _ => {
+            if id.starts_with("https://") || id.starts_with("http://") {
+                id.to_string()
+            } else {
+                return None;
+            }
+        }
+    };
+    Some(url)
 }
 
 fn draw_activity(app: &AetherApp, painter: &Painter, x: f32, y: f32, w: f32, act: &Activity) {
@@ -263,5 +406,34 @@ pub fn capitalize_kind(kind: &str) -> String {
                 None => String::new(),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn acc(kind: &str, id: &str, name: &str) -> ConnectedAccount {
+        ConnectedAccount {
+            kind: kind.into(),
+            id: id.into(),
+            name: name.into(),
+            verified: false,
+        }
+    }
+
+    #[test]
+    fn connected_account_urls_match_official_platforms() {
+        assert_eq!(connection_url(&acc("github", "1", "nyx-dev")).as_deref(), Some("https://github.com/nyx-dev"));
+        assert_eq!(connection_url(&acc("steam", "76561198000000000", "Nyx")).as_deref(), Some("https://steamcommunity.com/profiles/76561198000000000"));
+        assert_eq!(connection_url(&acc("spotify", "nyxuser", "Nyx")).as_deref(), Some("https://open.spotify.com/user/nyxuser"));
+        assert_eq!(connection_url(&acc("twitter", "1", "nyx")).as_deref(), Some("https://x.com/nyx"));
+        assert_eq!(connection_url(&acc("twitter_legacy", "1", "nyx")).as_deref(), Some("https://twitter.com/nyx"));
+        assert_eq!(connection_url(&acc("youtube", "UC123", "Nyx")).as_deref(), Some("https://www.youtube.com/channel/UC123"));
+        assert_eq!(connection_url(&acc("twitch", "1", "nyx")).as_deref(), Some("https://www.twitch.tv/nyx"));
+        assert_eq!(connection_url(&acc("reddit", "1", "nyx")).as_deref(), Some("https://www.reddit.com/u/nyx"));
+        assert_eq!(connection_url(&acc("roblox", "42", "nyx")).as_deref(), Some("https://roblox.com/users/42/profile"));
+        assert_eq!(connection_url(&acc("bluesky", "nyx.bsky.social", "Nyx")).as_deref(), Some("https://bsky.app/profile/nyx.bsky.social"));
+        assert_eq!(connection_url(&acc("battlenet", "1", "Nyx")), None);
     }
 }

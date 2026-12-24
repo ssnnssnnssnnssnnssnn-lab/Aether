@@ -596,12 +596,15 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
 
             // name + tag (+ pronouns)
             let top = card.top() + top_off;
-            ui.painter().text(
+            crate::display_name::paint_name(
+                ui.painter(),
                 Pos2::new(card.left() + 16.0, top),
                 Align2::LEFT_TOP,
                 resolved.user.display_name(),
-                FontId::proportional(19.0),
+                resolved.user.display_name_styles.as_ref(),
+                19.0,
                 text_bright,
+                Some(inner_w),
             );
             ui.painter().text(
                 Pos2::new(card.left() + 16.0, top + 24.0),
@@ -645,7 +648,7 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
             // Rich presence / About Me / member since / roles / connections
             profile_blocks::draw(
                 app,
-                ui.painter(),
+                ui,
                 card.left() + 16.0,
                 card.top() + blocks_off,
                 inner_w,
@@ -834,12 +837,15 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
 
             // Name + username (+ pronouns).
             let top = card.top() + top_off;
-            painter.text(
+            crate::display_name::paint_name(
+                &painter,
                 Pos2::new(card.left() + 16.0, top),
                 Align2::LEFT_TOP,
                 resolved.user.display_name(),
-                FontId::proportional(19.0),
+                resolved.user.display_name_styles.as_ref(),
+                19.0,
                 text_bright,
+                Some(inner_w),
             );
             painter.text(
                 Pos2::new(card.left() + 16.0, top + 24.0),
@@ -880,7 +886,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
             );
             profile_blocks::draw(
                 app,
-                &painter,
+                ui,
                 card.left() + 16.0,
                 card.top() + blocks_off,
                 inner_w,

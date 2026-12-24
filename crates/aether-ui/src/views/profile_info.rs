@@ -46,6 +46,9 @@ pub fn resolve(store: &Store, user_id: u64) -> Option<ResolvedProfile> {
             .as_ref()
             .and_then(|p| p.avatar_decoration_data());
     }
+    if user.display_name_styles.is_none() {
+        user.display_name_styles = profile.as_ref().and_then(|p| p.display_name_styles());
+    }
     let theme_colors = profile.as_ref().and_then(|p| p.theme_colors());
     let bio = profile
         .as_ref()

@@ -410,17 +410,25 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
         // DM names are always plain bright white, like the official client.
         let name_color = theme::TEXT_BRIGHT;
         let display = dm.display_name();
+        let name_styles = if is_group {
+            None
+        } else {
+            first
+                .as_ref()
+                .and_then(|u| u.display_name_styles.as_ref())
+        };
         if let Some(sub) = subtitle {
             // Two-line DM row like Discord: name above, activity / group
             // member count (or custom status) below.
-            theme::text_fit(
+            crate::display_name::paint_name(
                 ui.painter(),
                 Pos2::new(text_left, inner.center().y - 8.5),
                 Align2::LEFT_CENTER,
                 &display,
+                name_styles,
                 14.5,
                 name_color,
-                max_w,
+                Some(max_w),
             );
             theme::text_fit(
                 ui.painter(),
@@ -432,14 +440,15 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
                 max_w,
             );
         } else {
-            theme::text_fit(
+            crate::display_name::paint_name(
                 ui.painter(),
                 Pos2::new(text_left, inner.center().y),
                 Align2::LEFT_CENTER,
                 &display,
+                name_styles,
                 14.5,
                 name_color,
-                max_w,
+                Some(max_w),
             );
         }
         if resp.clicked() {

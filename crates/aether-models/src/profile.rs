@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 use crate::snowflake::de_snowflake;
-use crate::user::{AvatarDecorationData, User};
+use crate::user::{AvatarDecorationData, DisplayNameStyles, User};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -26,6 +26,8 @@ pub struct UserProfile {
     pub theme_colors: Option<Vec<u32>>,
     /// Nitro avatar decoration (top-level fallback).
     pub avatar_decoration_data: Option<AvatarDecorationData>,
+    /// Nitro Display Name Style (top-level fallback).
+    pub display_name_styles: Option<DisplayNameStyles>,
     // Older/alternate top-level fallbacks.
     pub bio: Option<String>,
     pub pronouns: Option<String>,
@@ -41,6 +43,7 @@ pub struct ProfileDetails {
     pub banner: Option<String>,
     pub theme_colors: Option<Vec<u32>>,
     pub avatar_decoration_data: Option<AvatarDecorationData>,
+    pub display_name_styles: Option<DisplayNameStyles>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -161,6 +164,19 @@ impl UserProfile {
             .or_else(|| self.avatar_decoration_data.clone())
     }
 
+    /// Nitro Display Name Style from the embedded user / profile details.
+    pub fn display_name_styles(&self) -> Option<DisplayNameStyles> {
+        self.user
+            .as_ref()
+            .and_then(|u| u.display_name_styles.clone())
+            .or_else(|| {
+                self.user_profile
+                    .as_ref()
+                    .and_then(|d| d.display_name_styles.clone())
+            })
+            .or_else(|| self.display_name_styles.clone())
+    }
+
     pub fn mutual_friends_count(&self) -> usize {
         self.mutual_friends_count
             .map(|c| c as usize)
@@ -201,5 +217,39 @@ mod tests {
             user.avatar_decoration_url(256).as_deref(),
             Some("https://cdn.discordapp.com/avatar-decoration-presets/a_decoasset.png?size=256&passthrough=false")
         );
+    }
+
+    #[test]
+    fn display_name_styles_parse_from_user_and_profile_payloads() {
+        let user: User = serde_json::from_str(
+            r#"{
+                "id": "123456789012345678",
+                "username": "jolly",
+                "display_name_styles": {
+                    "font_id": 4,
+                    "effect_id": 2,
+                    "colors": [16752098, null, 10906623]
+                }
+            }"#,
+        )
+        .unwrap();
+        let styles = user.display_name_styles.unwrap();
+        assert_eq!(styles.font_id(), 4);
+        assert_eq!(styles.effect_id(), 2);
+        assert_eq!(styles.colors, vec![0xff9de2, 0xa66bff]);
+
+        let profile: UserProfile = serde_json::from_str(
+            r#"{
+                "user": { "id": "123456789012345678", "username": "jolly" },
+                "user_profile": {
+                    "display_name_styles": { "font_id": 8, "effect_id": 5, "colors": [2949343] }
+                }
+            }"#,
+        )
+        .unwrap();
+        let styles = profile.display_name_styles().unwrap();
+        assert_eq!(styles.font_id(), 8);
+        assert_eq!(styles.effect_id(), 5);
+        assert_eq!(styles.colors, vec![2949343]);
     }
 }

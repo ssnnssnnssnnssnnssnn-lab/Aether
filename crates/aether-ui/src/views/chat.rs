@@ -334,14 +334,15 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 let name_x = rect.left() + 48.0;
                 let max_w = (content_right - name_x).max(40.0);
                 // Two-line DM header: name above, activity / status below.
-                let name_rect = theme::text_fit(
+                let name_rect = crate::display_name::paint_name(
                     ui.painter(),
                     Pos2::new(name_x, cy - 8.5),
                     Align2::LEFT_CENTER,
                     user.display_name(),
+                    user.display_name_styles.as_ref(),
                     15.5,
                     theme::TEXT_BRIGHT,
-                    max_w,
+                    Some(max_w),
                 );
                 let sub = app.store.activity_of(user.id).unwrap_or_else(|| {
                     match app.store.status_of(user.id) {
@@ -1480,12 +1481,15 @@ fn message_row(
         let tx = base_left + content_x + 18.0;
         let name = reply.author.display_name();
         let name_col = app.store.message_color_for(guild_id, reply.author.id);
-        let name_rect = ui.painter().text(
+        let name_rect = crate::display_name::paint_name(
+            ui.painter(),
             Pos2::new(tx, line_cy),
             Align2::LEFT_CENTER,
             name,
-            egui::FontId::proportional(12.5),
+            reply.author.display_name_styles.as_ref(),
+            12.5,
             name_col,
+            Some((content_w - 24.0).max(40.0)),
         );
         if line_hover {
             let uy = name_rect.bottom() - 1.0;
@@ -1557,12 +1561,15 @@ fn message_row(
 
         let name_color = app.store.message_color_for(guild_id, m.author.id);
         let line_cy = content_top + 11.0;
-        let name_rect = ui.painter().text(
+        let name_rect = crate::display_name::paint_name(
+            ui.painter(),
             Pos2::new(base_left + content_x, line_cy),
             Align2::LEFT_CENTER,
             m.author.display_name(),
-            egui::FontId::proportional(16.0),
+            m.author.display_name_styles.as_ref(),
+            16.0,
             name_color,
+            Some((content_w - 90.0).max(40.0)),
         );
         let mut offset = name_rect.width() + 6.0;
         if m.author.bot {

@@ -30,9 +30,8 @@ pub use presence::{
     PresenceStatus,
 };
 pub use profile::{Badge, ConnectedAccount, MutualGuild, ProfileApplication, ProfileDetails, UserProfile};
-pub use user::AvatarDecorationData;
 pub use relationship::Relationship;
-pub use user::User;
+pub use user::{AvatarDecorationData, DisplayNameStyles, User};
 
 /// Discord snowflake id.
 pub type Id = u64;

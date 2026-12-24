@@ -173,6 +173,7 @@ pub fn paint_profile_theme(
 
 /// Apply the global dark style to the context.
 pub fn install(ctx: &Context) {
+    crate::display_name::install_fonts(ctx);
     let mut style = (*ctx.style()).clone();
     style.text_styles = [
         (TextStyle::Small, FontId::proportional(FONT_SMALL)),

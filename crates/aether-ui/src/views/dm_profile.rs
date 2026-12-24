@@ -148,12 +148,15 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
 
     // Left-aligned identity block below the avatar.
     let mut y = card.top() + 55.0 + 80.0 + 10.0;
-    painter.text(
+    crate::display_name::paint_name(
+        &painter,
         Pos2::new(x0, y),
         Align2::LEFT_TOP,
         resolved.user.display_name(),
-        FontId::proportional(20.0),
+        resolved.user.display_name_styles.as_ref(),
+        20.0,
         text_bright,
+        Some(text_w),
     );
     y += 26.0;
     theme::text_fit(
@@ -219,8 +222,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                     Vec2::new(card.width(), extras_h + 16.0),
                     Sense::hover(),
                 );
-                let p = ui.painter();
-                profile_blocks::draw(app, p, card.left() + 12.0, content.min.y, block_w, &blocks);
+                profile_blocks::draw(app, ui, card.left() + 12.0, content.min.y, block_w, &blocks);
             });
     });
 

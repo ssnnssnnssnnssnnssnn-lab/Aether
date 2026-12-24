@@ -125,15 +125,17 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
     let text_left = inner.left() + 48.0;
     let max_w = (inner.right() - 8.0 - text_left).max(24.0);
     let display = m.display_name();
+    let name_styles = m.user.as_ref().and_then(|u| u.display_name_styles.as_ref());
     if activity.is_some() {
-        theme::text_fit(
+        crate::display_name::paint_name(
             ui.painter(),
             Pos2::new(text_left, inner.center().y - 8.5),
             Align2::LEFT_CENTER,
             &display,
+            name_styles,
             14.5,
             name_color,
-            max_w,
+            Some(max_w),
         );
         if let Some(activity) = activity {
             theme::text_fit(
@@ -147,14 +149,15 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
             );
         }
     } else {
-        theme::text_fit(
+        crate::display_name::paint_name(
             ui.painter(),
             Pos2::new(text_left, inner.center().y),
             Align2::LEFT_CENTER,
             &display,
+            name_styles,
             14.5,
             name_color,
-            max_w,
+            Some(max_w),
         );
     }
 

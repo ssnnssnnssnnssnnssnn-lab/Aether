@@ -324,14 +324,15 @@ fn relation_row(
     let reserved = buttons.len() as f32 * (btn_w + gap) + 8.0;
     let max_w = (rect.right() - reserved - tx).max(60.0);
     let name = rel.display_name();
-    theme::text_fit(
+    crate::display_name::paint_name(
         ui.painter(),
         Pos2::new(tx, rect.center().y - 9.0),
         Align2::LEFT_CENTER,
         &name,
+        rel.user.as_ref().and_then(|u| u.display_name_styles.as_ref()),
         15.0,
         theme::TEXT_BRIGHT,
-        max_w,
+        Some(max_w),
     );
     theme::text_fit(
         ui.painter(),
