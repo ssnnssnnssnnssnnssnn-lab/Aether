@@ -304,7 +304,10 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
     if resp.clicked() {
         app.store.selected_channel = None;
     }
-    for (icon, label) in [(Icon::Send, "Nitro"), (Icon::Attach, "Shop")] {
+    for (icon, label) in [
+        (Icon::Named("nitro_wheel"), "Nitro"),
+        (Icon::Named("shop"), "Shop"),
+    ] {
         let (inner, resp) = theme::clickable_row(ui, 42.0, 8.0, false, theme::CHANNEL_HOVER, theme::CHANNEL_ACTIVE);
         let icon_r = Rect::from_center_size(Pos2::new(inner.left() + 22.0, inner.center().y), Vec2::splat(20.0));
         draw(ui.painter(), icon, icon_r, theme::TEXT_MUTED, 2.0);

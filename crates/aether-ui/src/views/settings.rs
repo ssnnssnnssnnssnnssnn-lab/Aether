@@ -203,15 +203,15 @@ impl Page {
             Page::DataPrivacy => Icon::Shield,
             Page::MessagingPermissions => Icon::Dm,
             Page::Notifications => Icon::Bell,
-            Page::Nitro => Icon::Compass,
+            Page::Nitro => Icon::Named("nitro_wheel"),
             Page::ServerBoost => Icon::Gem,
-            Page::Subscriptions => Icon::Threads,
+            Page::Subscriptions => Icon::Named("subscription"),
             Page::GiftInventory => Icon::Gift,
             Page::Billing => Icon::Card,
             Page::VoiceVideo => Icon::Mic,
             Page::Appearance => Icon::Palette,
             Page::Accessibility => Icon::Accessibility,
-            Page::PartyMode => Icon::Emoji,
+            Page::PartyMode => Icon::Named("sparkles"),
             Page::System => Icon::Key,
             Page::LanguageTime => Icon::Language,
             Page::RegisteredGames => Icon::Gamepad,
@@ -219,7 +219,7 @@ impl Page {
             Page::Clips => Icon::Video,
             Page::GameOverlay => Icon::Window,
             Page::ConnectedApps => Icon::Link,
-            Page::Developer => Icon::Pencil,
+            Page::Developer => Icon::Named("wrench"),
         }
     }
 

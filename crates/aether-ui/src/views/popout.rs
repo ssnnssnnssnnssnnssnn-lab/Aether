@@ -1253,8 +1253,8 @@ fn emoji_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2, react_to: Op
                     .margin(Vec2::new(0.0, 7.0)),
             );
 
-            // Category tabs (representative emoji as the tab glyph, as the
-            // official picker does with its category SVG sprite).
+            // Category tabs using the official Discord emoji-category icons
+            // (Reaction/Nature/Food/GameController/Bicycle/Object/Heart/Flag).
             if app.store.emoji_query.trim().is_empty() {
                 let tab_w = 38.0;
                 let total = tab_w * cats.len() as f32;
@@ -1276,23 +1276,27 @@ fn emoji_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2, react_to: Op
                             theme::c(if active { 0x404249 } else { 0x35373c }),
                         );
                     }
-                    if let Some(first) = cat.emojis.first() {
-                        let url = crate::assets::emoji_url(&first.file);
-                        app.textures.request(&url);
-                        if let Some(tex) = app.textures.get(&url) {
-                            let tint = if active {
-                                Color32::WHITE
-                            } else {
-                                Color32::from_gray(160)
-                            };
-                            ui.painter().image(
-                                tex.id(),
-                                Rect::from_center_size(tab.center(), Vec2::splat(20.0)),
-                                uv(),
-                                tint,
-                            );
-                        }
-                    }
+                    let icon_name = match cat.id.as_str() {
+                        "people" => "reaction",
+                        "nature" => "nature",
+                        "food" => "food",
+                        "activity" => "game_controller",
+                        "travel" => "bicycle",
+                        "objects" => "object",
+                        "symbols" => "heart",
+                        "flags" => "flag",
+                        _ => "reaction",
+                    };
+                    crate::official_icons::draw_named(
+                        ui.painter(),
+                        icon_name,
+                        Rect::from_center_size(tab.center(), Vec2::splat(18.0)),
+                        if active {
+                            Color32::from_rgb(0xf2, 0xf3, 0xf5)
+                        } else {
+                            Color32::from_gray(155)
+                        },
+                    );
                     if active {
                         ui.painter().rect_filled(
                             Rect::from_min_size(

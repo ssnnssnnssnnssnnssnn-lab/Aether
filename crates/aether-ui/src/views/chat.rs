@@ -669,12 +669,31 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
     let has_jump_target = app.store.pending_jump.is_some_and(|(cid, mid)| {
         cid == channel_id && visible.iter().any(|m| m.id == mid)
     });
+    // Official Discord's message scroller uses
+    // `.scrollerContent { display:flex; flex-direction:column;
+    // justify-content:flex-end; min-height:100% }` (CSS module 97585), i.e.
+    // when a conversation is shorter than the viewport the messages are
+    // anchored to the bottom above the composer, with empty space above them.
+    // Immediate-mode layout doesn't know the final content height before
+    // laying it out, so measure it and prepend the remaining viewport height
+    // as a top spacer on the next frame.
+    let view_h = max_height;
+    let height_id = Id::new("chat-content-height").with(channel_id);
+    let prev_height = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(height_id))
+        .unwrap_or(0.0);
+    let top_spacer = (view_h - prev_height).max(0.0);
 
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .max_height(max_height)
         .stick_to_bottom(!has_jump_target)
         .show(ui, |ui| {
+            if top_spacer > 0.0 {
+                ui.add_space(top_spacer);
+            }
+            let content_start_y = ui.cursor().min.y;
             ui.add_space(16.0);
 
             if !query.is_empty() {
@@ -823,6 +842,11 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
             }
             for link in open_links {
                 ui.ctx().open_url(egui::OpenUrl::new_tab(link));
+            }
+            let content_height = (ui.cursor().min.y - content_start_y).max(0.0);
+            if (content_height - prev_height).abs() > 0.5 {
+                ui.ctx().data_mut(|d| d.insert_temp(height_id, content_height));
+                ui.ctx().request_repaint();
             }
         });
 }

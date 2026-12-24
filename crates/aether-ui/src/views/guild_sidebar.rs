@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use eframe::egui::{self, Color32, Id, Pos2, Rect, Sense, Vec2};
 
 use crate::app::AetherApp;
-use crate::icons::{draw, draw_clyde, Icon};
+use crate::icons::{draw, Icon};
 use crate::theme;
 
 pub const W: f32 = 72.0;
@@ -236,7 +236,8 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                     theme::c(0x313338)
                 };
                 let logo = home_rect.shrink(11.0);
-                draw_clyde(&painter, logo, Color32::WHITE, bg);
+                let _ = bg;
+                draw(&painter, Icon::Discord, logo, Color32::WHITE, 1.5);
             }
             if any_unread_or_mention && readall_rect.intersects(clip) {
                 painter.text(

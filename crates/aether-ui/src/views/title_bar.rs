@@ -6,7 +6,7 @@
 use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Stroke, Vec2};
 
 use crate::app::AetherApp;
-use crate::icons::{draw, draw_clyde, Icon};
+use crate::icons::{draw, Icon};
 use crate::store::Mode;
 use crate::theme;
 
@@ -92,7 +92,13 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     }
                 }
                 None => {
-                    draw_clyde(ui.painter(), icon_rect, theme::TEXT_BRIGHT, theme::GUILD_BG);
+                    draw(
+                        ui.painter(),
+                        Icon::Discord,
+                        icon_rect,
+                        theme::TEXT_BRIGHT,
+                        1.5,
+                    );
                 }
             }
             ui.painter().text(
@@ -125,7 +131,16 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 } else {
                     theme::TEXT_MUTED
                 };
-                arrow(ui.painter(), r.center(), dir, color);
+                crate::official_icons::draw_named(
+                    ui.painter(),
+                    if dir < 0.0 {
+                        "arrow_large_left"
+                    } else {
+                        "arrow_large_right"
+                    },
+                    Rect::from_center_size(r.center(), Vec2::splat(18.0)),
+                    color,
+                );
                 if enabled {
                     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                     if resp.clicked() {
@@ -221,15 +236,6 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
         });
 }
 
-fn arrow(p: &egui::Painter, c: Pos2, dir: f32, color: Color32) {
-    let len = 7.0;
-    let tip = Pos2::new(c.x + dir * len, c.y);
-    let tail = Pos2::new(c.x - dir * len, c.y);
-    let stroke = Stroke::new(1.5, color);
-    p.line_segment([tail, tip], stroke);
-    p.line_segment([tip, Pos2::new(tip.x - dir * 5.5, tip.y - 4.8)], stroke);
-    p.line_segment([tip, Pos2::new(tip.x - dir * 5.5, tip.y + 4.8)], stroke);
-}
 
 /// Invisible resize sensors on the edges/corners of the frameless window.
 /// Call at the end of the frame so it sits above the app content.

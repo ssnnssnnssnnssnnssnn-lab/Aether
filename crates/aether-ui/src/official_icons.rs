@@ -110,3 +110,45 @@ pub fn draw_at(p: &Painter, icon: OfficialIcon, center: Pos2, size: f32, color: 
         color,
     );
 }
+
+/// Paint any icon from the generated full official catalog by its snake_case
+/// key (e.g. `"gif"`, `"sticker"`, `"reaction"`).
+pub fn draw_named(p: &Painter, name: &str, rect: Rect, color: Color32) {
+    let Some(asset) = crate::official_icon_catalog::find(name) else {
+        return;
+    };
+    let ctx = p.ctx();
+    let cache_id = egui::Id::new(("aether-official-catalog-icon", asset.name));
+    let tex = if let Some(tex) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(cache_id)) {
+        tex
+    } else {
+        let Ok(img) = image::load_from_memory(asset.png) else {
+            return;
+        };
+        let img = img.to_rgba8();
+        let (w, h) = img.dimensions();
+        let color_image = egui::ColorImage::from_rgba_unmultiplied(
+            [w as usize, h as usize],
+            img.as_raw(),
+        );
+        let handle = ctx.load_texture(
+            format!("official-catalog-{}", asset.name),
+            color_image,
+            egui::TextureOptions::LINEAR,
+        );
+        ctx.data_mut(|d| d.insert_temp(cache_id, handle.clone()));
+        handle
+    };
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    p.image(tex.id(), rect, uv, color);
+}
+
+/// Draw a catalog icon centred in a square of `size` px around `center`.
+pub fn draw_named_at(p: &Painter, name: &str, center: Pos2, size: f32, color: Color32) {
+    draw_named(
+        p,
+        name,
+        Rect::from_center_size(center, egui::Vec2::splat(size)),
+        color,
+    );
+}
