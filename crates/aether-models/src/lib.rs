@@ -30,6 +30,7 @@ pub use presence::{
     PresenceStatus,
 };
 pub use profile::{Badge, ConnectedAccount, MutualGuild, ProfileApplication, ProfileDetails, UserProfile};
+pub use user::AvatarDecorationData;
 pub use relationship::Relationship;
 pub use user::User;
 

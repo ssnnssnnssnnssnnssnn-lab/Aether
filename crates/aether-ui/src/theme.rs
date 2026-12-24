@@ -74,6 +74,103 @@ pub const MESSAGE_LINE_HEIGHT: f32 = 22.0;
 /// Height of Aether's login notice bar above the embedded login page.
 pub const LOGIN_BAR_H: f32 = 36.0;
 
+/// Blend two opaque colours (simple sRGB component interpolation).
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    let f = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+
+/// Fill `rect` with a rounded-rectangle vertical gradient: solid `top` until
+/// `stop_y`, then a linear gradient to `bottom` at the rect's bottom edge.
+/// Implemented as a triangle fan with per-vertex colours so rounded corners
+/// stay antialiased/smooth (no rectangular gradient overhang).
+pub fn rounded_vertical_gradient(
+    p: &Painter,
+    rect: Rect,
+    radius: f32,
+    stop_y: f32,
+    top: Color32,
+    bottom: Color32,
+) {
+    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0).max(0.0);
+    let span = (rect.bottom() - stop_y).max(1.0);
+    let color_at = |y: f32| {
+        if y <= stop_y {
+            top
+        } else {
+            mix(top, bottom, ((y - stop_y) / span).clamp(0.0, 1.0))
+        }
+    };
+    let mut boundary: Vec<Pos2> = Vec::new();
+    let arc = |cx: f32, cy: f32, a0: f32, a1: f32, n: usize, out: &mut Vec<Pos2>| {
+        for i in 0..=n {
+            let a = a0 + (a1 - a0) * (i as f32 / n as f32);
+            out.push(Pos2::new(cx + radius * a.cos(), cy + radius * a.sin()));
+        }
+    };
+    use std::f32::consts::PI;
+    // Clockwise starting at the top-left arc (angles in screen coords, y down).
+    arc(rect.left() + radius, rect.top() + radius, PI, 1.5 * PI, 6, &mut boundary);
+    arc(rect.right() - radius, rect.top() + radius, 1.5 * PI, 2.0 * PI, 6, &mut boundary);
+    // Right edge: add a vertex right at the gradient stop for an exact crease.
+    let sy = stop_y.clamp(rect.top() + radius, rect.bottom() - radius);
+    boundary.push(Pos2::new(rect.right(), sy));
+    arc(rect.right() - radius, rect.bottom() - radius, 0.0, 0.5 * PI, 6, &mut boundary);
+    arc(rect.left() + radius, rect.bottom() - radius, 0.5 * PI, PI, 6, &mut boundary);
+    boundary.push(Pos2::new(rect.left(), sy));
+
+    let center = Pos2::new(rect.center().x, stop_y.clamp(rect.top() + 1.0, rect.bottom() - 1.0));
+    let center_col = color_at(center.y);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(center, center_col);
+    for pt in &boundary {
+        mesh.colored_vertex(*pt, color_at(pt.y));
+    }
+    let n = boundary.len() as u32;
+    for i in 0..n {
+        let a = 1 + i;
+        let b = 1 + ((i + 1) % n);
+        mesh.add_triangle(0, a, b);
+    }
+    p.add(egui::Shape::mesh(mesh));
+}
+
+/// Paint the official Nitro profile theme background
+/// (`custom-user-profile-theme` from build 698700):
+/// - outer 2px frame: raw `[primary, secondary]` gradient (solid primary for
+///   the banner height, then to secondary),
+/// - inner fill: the same gradient under the dark-theme
+///   `--profile-gradient-overlay-color` (black 60% -> rgb * 0.4).
+/// Returns `(dark_primary, dark_secondary)` for callers that need matching
+/// surfaces (buttons, status cutouts, avatar backdrop).
+pub fn paint_profile_theme(
+    p: &Painter,
+    rect: Rect,
+    radius: f32,
+    colors: [u32; 2],
+    banner_h: f32,
+) -> (Color32, Color32) {
+    let raw_top = c(colors[0]);
+    let raw_bottom = c(colors[1]);
+    let dark_top = mix(raw_top, Color32::BLACK, 0.6);
+    let dark_bottom = mix(raw_bottom, Color32::BLACK, 0.6);
+    let stop = rect.top() + banner_h;
+    rounded_vertical_gradient(p, rect, radius, stop, raw_top, raw_bottom);
+    let inner = rect.shrink(2.0);
+    if inner.width() > 2.0 && inner.height() > 2.0 {
+        rounded_vertical_gradient(
+            p,
+            inner,
+            (radius - 2.0).max(0.0),
+            stop,
+            dark_top,
+            dark_bottom,
+        );
+    }
+    (dark_top, dark_bottom)
+}
+
 /// Apply the global dark style to the context.
 pub fn install(ctx: &Context) {
     let mut style = (*ctx.style()).clone();

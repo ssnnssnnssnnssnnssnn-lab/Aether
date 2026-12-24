@@ -519,7 +519,34 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
             if click_away(ctx, ui, card) {
                 app.store.popout = None;
             }
-            theme::round_rect(ui.painter(), card, 8.0, theme::c(0x232428));
+            let themed = resolved.theme_colors.is_some();
+            let card_bg = if let Some(colors) = resolved.theme_colors {
+                theme::paint_profile_theme(ui.painter(), card, 8.0, colors, 100.0);
+                theme::mix(theme::c(colors[0]), Color32::BLACK, 0.6)
+            } else {
+                theme::round_rect(ui.painter(), card, 8.0, theme::c(0x232428));
+                theme::c(0x232428)
+            };
+            let text_bright = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 245)
+            } else {
+                theme::TEXT_BRIGHT
+            };
+            let text_muted = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 194)
+            } else {
+                theme::TEXT_MUTED
+            };
+            let text_normal = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 230)
+            } else {
+                theme::TEXT_NORMAL
+            };
+            let divider_col = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 45)
+            } else {
+                theme::DIVIDER
+            };
 
             // banner: fetched banner image, else the user's accent color
             let banner = Rect::from_min_size(card.min, Vec2::new(w, 60.0));
@@ -529,15 +556,17 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 ((accent >> 8) & 0xff) as u8,
                 (accent & 0xff) as u8,
             );
-            theme::round_rect(ui.painter(), banner, 8.0, accent_col);
-            ui.painter().rect_filled(
-                Rect::from_min_max(
-                    Pos2::new(banner.left(), banner.bottom() - 8.0),
-                    Pos2::new(banner.right(), banner.bottom()),
-                ),
-                0.0,
-                accent_col,
-            );
+            if !themed {
+                theme::round_rect(ui.painter(), banner, 8.0, accent_col);
+                ui.painter().rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(banner.left(), banner.bottom() - 8.0),
+                        Pos2::new(banner.right(), banner.bottom()),
+                    ),
+                    0.0,
+                    accent_col,
+                );
+            }
             if let Some(url) = &resolved.banner_url {
                 app.textures.request(url);
                 if let Some(tex) = app.textures.get(url) {
@@ -555,14 +584,14 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 Pos2::new(card.left() + 16.0, banner.bottom() - 28.0),
                 Vec2::splat(80.0),
             );
-            ui.painter().circle_filled(av.center(), 43.0, theme::c(0x232428));
+            ui.painter().circle_filled(av.center(), 43.0, card_bg);
             avatar(
                 ui.painter(),
                 av,
                 &app.textures,
                 &resolved.user,
                 Some(app.store.indicator_of(resolved.user.id)),
-                theme::c(0x232428),
+                card_bg,
             );
 
             // name + tag (+ pronouns)
@@ -572,14 +601,14 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 Align2::LEFT_TOP,
                 resolved.user.display_name(),
                 FontId::proportional(19.0),
-                theme::TEXT_BRIGHT,
+                text_bright,
             );
             ui.painter().text(
                 Pos2::new(card.left() + 16.0, top + 24.0),
                 Align2::LEFT_TOP,
                 resolved.user.tag(),
                 FontId::proportional(12.5),
-                theme::TEXT_MUTED,
+                text_muted,
             );
             if let Some(pronouns) = &resolved.pronouns {
                 theme::text_fit(
@@ -588,7 +617,7 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                     Align2::LEFT_CENTER,
                     pronouns,
                     12.0,
-                    theme::TEXT_MUTED,
+                    text_muted,
                     inner_w,
                 );
             }
@@ -600,7 +629,7 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 card.top() + divider_off,
                 card.left() + 12.0,
                 card.right() - 12.0,
-                theme::DIVIDER,
+                divider_col,
             );
             let status_text = app.store.presence_headline(resolved.user.id);
             theme::text_fit(
@@ -609,7 +638,7 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 Align2::LEFT_TOP,
                 &status_text,
                 12.5,
-                theme::TEXT_NORMAL,
+                text_normal,
                 inner_w,
             );
 
@@ -726,14 +755,41 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
             }
             let painter = ui.painter().clone();
 
-            // Card surface + border.
-            theme::round_rect(&painter, card, 8.0, bg);
-            painter.rect_stroke(
-                card,
-                8.0,
-                egui::Stroke::new(1.0_f32, theme::rgba(0x97979f, 20)),
-                egui::StrokeKind::Inside,
-            );
+            // Card surface + border (Nitro profile theme gradient when set).
+            let themed = resolved.theme_colors.is_some();
+            let card_bg = if let Some(colors) = resolved.theme_colors {
+                theme::paint_profile_theme(&painter, card, 8.0, colors, 100.0);
+                theme::mix(theme::c(colors[0]), Color32::BLACK, 0.6)
+            } else {
+                theme::round_rect(&painter, card, 8.0, bg);
+                painter.rect_stroke(
+                    card,
+                    8.0,
+                    egui::Stroke::new(1.0_f32, theme::rgba(0x97979f, 20)),
+                    egui::StrokeKind::Inside,
+                );
+                bg
+            };
+            let text_bright = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 245)
+            } else {
+                theme::TEXT_BRIGHT
+            };
+            let text_muted = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 194)
+            } else {
+                theme::TEXT_MUTED
+            };
+            let text_normal = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 230)
+            } else {
+                theme::TEXT_NORMAL
+            };
+            let divider_col = if themed {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 45)
+            } else {
+                theme::DIVIDER
+            };
 
             // Banner: fetched banner image, else accent colour.
             let banner = Rect::from_min_size(card.min, Vec2::new(w, 60.0));
@@ -743,15 +799,17 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 ((accent >> 8) & 0xff) as u8,
                 (accent & 0xff) as u8,
             );
-            theme::round_rect(&painter, banner, 8.0, accent_col);
-            painter.rect_filled(
-                Rect::from_min_max(
-                    Pos2::new(banner.left(), banner.bottom() - 8.0),
-                    Pos2::new(banner.right(), banner.bottom()),
-                ),
-                0.0,
-                accent_col,
-            );
+            if !themed {
+                theme::round_rect(&painter, banner, 8.0, accent_col);
+                painter.rect_filled(
+                    Rect::from_min_max(
+                        Pos2::new(banner.left(), banner.bottom() - 8.0),
+                        Pos2::new(banner.right(), banner.bottom()),
+                    ),
+                    0.0,
+                    accent_col,
+                );
+            }
             if let Some(url) = &resolved.banner_url {
                 app.textures.request(url);
                 if let Some(tex) = app.textures.get(url) {
@@ -764,14 +822,14 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 Pos2::new(card.left() + 16.0, banner.bottom() - 28.0),
                 Vec2::splat(80.0),
             );
-            painter.circle_filled(av.center(), 43.0, bg);
+            painter.circle_filled(av.center(), 43.0, card_bg);
             avatar(
                 &painter,
                 av,
                 &app.textures,
                 &resolved.user,
                 Some(app.store.indicator_of(resolved.user.id)),
-                bg,
+                card_bg,
             );
 
             // Name + username (+ pronouns).
@@ -781,14 +839,14 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 Align2::LEFT_TOP,
                 resolved.user.display_name(),
                 FontId::proportional(19.0),
-                theme::TEXT_BRIGHT,
+                text_bright,
             );
             painter.text(
                 Pos2::new(card.left() + 16.0, top + 24.0),
                 Align2::LEFT_TOP,
                 resolved.user.tag(),
                 FontId::proportional(12.5),
-                theme::TEXT_MUTED,
+                text_muted,
             );
             if let Some(pronouns) = &resolved.pronouns {
                 theme::text_fit(
@@ -797,7 +855,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                     Align2::LEFT_CENTER,
                     pronouns,
                     12.0,
-                    theme::TEXT_MUTED,
+                    text_muted,
                     inner_w,
                 );
             }
@@ -808,7 +866,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 card.top() + divider_off,
                 card.left() + 12.0,
                 card.right() - 12.0,
-                theme::DIVIDER,
+                divider_col,
             );
             let status_text = app.store.presence_headline(resolved.user.id);
             theme::text_fit(
@@ -817,7 +875,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 Align2::LEFT_TOP,
                 &status_text,
                 12.5,
-                theme::TEXT_NORMAL,
+                text_normal,
                 inner_w,
             );
             profile_blocks::draw(

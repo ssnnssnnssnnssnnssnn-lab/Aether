@@ -16,6 +16,8 @@ pub struct ResolvedProfile {
     pub pronouns: Option<String>,
     pub accent_color: u32,
     pub banner_url: Option<String>,
+    /// Nitro profile theme `[primary, secondary]` (from `/users/{id}/profile`).
+    pub theme_colors: Option<[u32; 2]>,
     pub activity: Option<Activity>,
     pub account_created: Option<String>,
     pub profile: Option<UserProfile>,
@@ -38,7 +40,13 @@ pub fn format_date(raw: &str) -> Option<String> {
 
 pub fn resolve(store: &Store, user_id: u64) -> Option<ResolvedProfile> {
     let profile = store.profiles.get(&user_id).cloned();
-    let user = store.find_user(user_id)?;
+    let mut user = store.find_user(user_id)?;
+    if user.avatar_decoration_data.is_none() {
+        user.avatar_decoration_data = profile
+            .as_ref()
+            .and_then(|p| p.avatar_decoration_data());
+    }
+    let theme_colors = profile.as_ref().and_then(|p| p.theme_colors());
     let bio = profile
         .as_ref()
         .and_then(|p| p.bio())
@@ -80,6 +88,7 @@ pub fn resolve(store: &Store, user_id: u64) -> Option<ResolvedProfile> {
         pronouns,
         accent_color,
         banner_url,
+        theme_colors,
         activity,
         account_created,
         profile,

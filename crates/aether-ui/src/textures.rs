@@ -83,17 +83,39 @@ impl TextureStore {
                                     cache.get_lottie_animation(&url, 320).await.ok()
                                 } else if url.contains("/stickers/") {
                                     // Custom guild stickers: the media CDN serves
-                                    // PNG/APNG/GIF (downscaled to 160px, frame
+                                    // PNG/APNG/GIF (downscaled to 320px, frame
                                     // delays preserved).
                                     cache.get_animation_sized(&url, 320).await.ok()
                                 } else if is_animated_media_url(&url) {
                                     // Chat GIFs, animated WebP previews and
                                     // Discord's proxied GIF embeds: decode every
-                                    // frame at up to 320px so they animate inline.
+                                    // frame at up to 800px so they animate inline.
                                     cache.get_animation_sized(&url, 800).await.ok()
-                                } else {
+                                } else if is_small_static_url(&url) {
+                                    // Avatars, guild/channel icons and emoji
+                                    // sprites stay compact (256px is plenty for
+                                    // the largest 152px avatar size).
                                     cache
                                         .get(&url)
+                                        .await
+                                        .ok()
+                                        .map(|img| Arc::new(Animation::still((*img).clone())))
+                                } else if url.contains("/banners/") {
+                                    // Profile banners are displayed up to 300px+
+                                    // wide; decode at up to 1024px so they stay
+                                    // sharp instead of being upscaled from 160.
+                                    cache
+                                        .get_sized(&url, 1024)
+                                        .await
+                                        .ok()
+                                        .map(|img| Arc::new(Animation::still((*img).clone())))
+                                } else {
+                                    // Image attachments, embed images and other
+                                    // full-size static media: decode at native
+                                    // resolution (capped at 2048px), never at
+                                    // avatar/thumbnail size.
+                                    cache
+                                        .get_media(&url)
                                         .await
                                         .ok()
                                         .map(|img| Arc::new(Animation::still((*img).clone())))
@@ -220,6 +242,19 @@ impl TextureStore {
 /// True for URLs whose bytes may be an animated GIF/WebP (message GIFs,
 /// picker previews, proxied image embeds). Avatars stay on the fast still
 /// path since they're painted with [`TextureStore::get`].
+/// Small static assets that are always painted inside a compact avatar/icon
+/// slot (and cropped into circles/squircles).
+fn is_small_static_url(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("/avatars/")
+        || lower.contains("/embed/avatars/")
+        || lower.contains("/icons/")
+        || lower.contains("/channel-icons/")
+        || lower.contains("/role-icons/")
+        || lower.contains("/emojis/")
+        || lower.contains("/app-assets/")
+}
+
 fn is_animated_media_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
     if lower.contains("/avatars/") || lower.contains("/embed/avatars/") {
@@ -426,6 +461,20 @@ pub fn avatar_with_opacity(
             egui::FontId::proportional(rect.width() * 0.62),
             Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
         );
+    }
+    // Nitro avatar decoration overlay: official `--decoration-to-avatar-ratio`
+    // is 1.2x the avatar box, centred on the avatar.
+    if let Some(url) = user.avatar_decoration_url(256) {
+        textures.request(&url);
+        if let Some(tex) = textures.get(&url) {
+            let deco = Rect::from_center_size(rect.center(), rect.size() * 1.2);
+            p.image(
+                tex.id(),
+                deco,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::from_rgba_unmultiplied(255, 255, 255, alpha),
+            );
+        }
     }
     if let Some(icon) = status {
         let size = rect.width().min(rect.height());

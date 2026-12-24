@@ -367,6 +367,23 @@ pub fn seed(store: &mut crate::store::Store) {
     seed_presence(store, &oak, PresenceStatus::Offline, None, vec![]);
 
     // ── Friends / relationships ─────────────────────────────────────────
+    // Nitro profile theme fixture for the first one-to-one DM (Nyx): purple
+    // gradient theme colors from the profile endpoint + Nitro since.
+    store.profiles.insert(
+        nyx.id,
+        UserProfile {
+            user: Some(nyx.clone()),
+            user_profile: Some(ProfileDetails {
+                bio: nyx.bio.clone(),
+                theme_colors: Some(vec![0xa66bff, 0x6b4a85]),
+                ..Default::default()
+            }),
+            premium_type: Some(2),
+            premium_since: Some("2024-03-18T12:00:00+00:00".into()),
+            ..Default::default()
+        },
+    );
+
     let rel = |kind: u8, user: &User, nickname: Option<&str>| aether_models::Relationship {
         id: user.id,
         kind,

@@ -66,6 +66,9 @@ impl ImageCache {
         Self {
             cache: Cache::builder()
                 .max_capacity(128 * 1024 * 1024) // decoded bytes budget
+                .weigher(|_k: &String, v: &Arc<egui::ColorImage>| {
+                    (v.size[0] * v.size[1] * 4).min(u32::MAX as usize) as u32
+                })
                 .build(),
             anim_cache: Cache::builder()
                 .max_capacity(256 * 1024 * 1024) // decoded animation frames budget
@@ -75,9 +78,51 @@ impl ImageCache {
         }
     }
 
-    /// Fetch, decode, crop and cache. Never blocks the caller's thread for long.
+    /// Fetch, decode, crop and cache (small avatar/icon/emoji size).
+    /// Never blocks the caller's thread for long.
     pub async fn get(&self, url: &str) -> Result<Arc<egui::ColorImage>, String> {
-        if let Some(hit) = self.cache.get(url).await {
+        let crop = Self::crop_for_url(url);
+        self.get_cached(url, 256, crop).await
+    }
+
+    /// Fetch, decode, crop and cache at an explicit longest-side pixel cap.
+    /// Used for higher-resolution static assets (profile banners, avatar
+    /// decorations) while avatars/icons keep their compact textures.
+    pub async fn get_sized(
+        &self,
+        url: &str,
+        max_px: u32,
+    ) -> Result<Arc<egui::ColorImage>, String> {
+        let crop = Self::crop_for_url(url);
+        self.get_cached(url, max_px, crop).await
+    }
+
+    /// Fetch and decode a full-resolution static media image (image
+    /// attachments, embed images, external static previews). Capped at 2048px
+    /// on the longest side for memory safety, never downscaled to avatar size
+    /// and never cropped.
+    pub async fn get_media(&self, url: &str) -> Result<Arc<egui::ColorImage>, String> {
+        self.get_cached(url, 2048, Crop::None).await
+    }
+
+    fn crop_for_url(url: &str) -> Crop {
+        if url.contains("/avatars/") || url.contains("/embed/avatars/") {
+            Crop::Circle
+        } else if url.contains("/icons/") || url.contains("/guilds/") || url.contains("/banners/") {
+            Crop::Squircle
+        } else {
+            Crop::None
+        }
+    }
+
+    async fn get_cached(
+        &self,
+        url: &str,
+        max_px: u32,
+        crop: Crop,
+    ) -> Result<Arc<egui::ColorImage>, String> {
+        let key = format!("{max_px}:{url}");
+        if let Some(hit) = self.cache.get(&key).await {
             return Ok(hit);
         }
         let bytes = self
@@ -90,21 +135,13 @@ impl ImageCache {
             .await
             .map_err(|e| format!("image read {url}: {e}"))?;
 
-        let crop = if url.contains("/avatars/") || url.contains("/embed/avatars/") {
-            Crop::Circle
-        } else if url.contains("/icons/") || url.contains("/guilds/") || url.contains("/banners/") {
-            Crop::Squircle
-        } else {
-            Crop::None
-        };
-
         let img =
-            tokio::task::spawn_blocking(move || decode_and_crop(&bytes, crop))
+            tokio::task::spawn_blocking(move || decode_and_crop(&bytes, crop, max_px))
                 .await
                 .map_err(|e| format!("decode task panicked: {e}"))??;
 
         let img = Arc::new(img);
-        self.cache.insert(url.to_string(), img.clone()).await;
+        self.cache.insert(key, img.clone()).await;
         Ok(img)
     }
 
@@ -356,10 +393,16 @@ fn color_from_dynamic(img: image::DynamicImage, max_px: u32) -> egui::ColorImage
     color_from_rgba(img.to_rgba8(), max_px)
 }
 
-fn decode_and_crop(bytes: &[u8], crop: Crop) -> Result<egui::ColorImage, String> {
+fn decode_and_crop(bytes: &[u8], crop: Crop, max_px: u32) -> Result<egui::ColorImage, String> {
     let img = image::load_from_memory(bytes).map_err(|e| format!("image decode: {e}"))?;
-    let img = img.resize(160, 160, image::imageops::FilterType::Triangle);
-    let rgba = img.to_rgba8();
+    let rgba_src = img.to_rgba8();
+    let (w0, h0) = rgba_src.dimensions();
+    let (tw, th) = target_dims(w0, h0, max_px);
+    let rgba = if (tw, th) != (w0, h0) {
+        image::imageops::resize(&rgba_src, tw, th, image::imageops::FilterType::Lanczos3)
+    } else {
+        rgba_src
+    };
     let (w, h) = rgba.dimensions();
     let mut pixels = rgba.into_raw();
     match crop {
@@ -371,6 +414,30 @@ fn decode_and_crop(bytes: &[u8], crop: Crop) -> Result<egui::ColorImage, String>
         [w as usize, h as usize],
         &pixels,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn static_media_decodes_at_full_resolution_while_avatars_stay_small() {
+        let src = image::RgbaImage::from_pixel(800, 600, image::Rgba([120, 80, 200, 255]));
+        let mut bytes = Vec::new();
+        image::DynamicImage::ImageRgba8(src)
+            .write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png)
+            .unwrap();
+
+        // Attachments/embeds go through `get_media` (Crop::None, max 2048):
+        // an 800x600 PNG stays 800x600 instead of being blurred up from 160px.
+        let media = decode_and_crop(&bytes, Crop::None, 2048).unwrap();
+        assert_eq!(media.size, [800, 600]);
+
+        // Avatars/icons stay on the compact path (capped at max_px, preserving
+        // aspect ratio).
+        let small = decode_and_crop(&bytes, Crop::None, 256).unwrap();
+        assert_eq!(small.size, [256, 192]);
+    }
 }
 
 /// Softly zeroes alpha outside the circle (1px feather).

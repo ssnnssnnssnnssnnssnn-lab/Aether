@@ -4,7 +4,7 @@
 use serde::Deserialize;
 
 use crate::snowflake::de_snowflake;
-use crate::user::User;
+use crate::user::{AvatarDecorationData, User};
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -22,6 +22,10 @@ pub struct UserProfile {
     pub badges: Vec<Badge>,
     pub legacy_username: Option<String>,
     pub application: Option<ProfileApplication>,
+    /// Nitro profile theme colors `[primary, secondary]` (top-level fallback).
+    pub theme_colors: Option<Vec<u32>>,
+    /// Nitro avatar decoration (top-level fallback).
+    pub avatar_decoration_data: Option<AvatarDecorationData>,
     // Older/alternate top-level fallbacks.
     pub bio: Option<String>,
     pub pronouns: Option<String>,
@@ -36,6 +40,7 @@ pub struct ProfileDetails {
     pub accent_color: Option<u32>,
     pub banner: Option<String>,
     pub theme_colors: Option<Vec<u32>>,
+    pub avatar_decoration_data: Option<AvatarDecorationData>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -125,6 +130,37 @@ impl UserProfile {
         ))
     }
 
+    /// Nitro profile theme colors `[primary, secondary]` from
+    /// `user_profile.theme_colors` (or the top-level fallback). Only complete
+    /// pairs enable the official profile gradient theme.
+    pub fn theme_colors(&self) -> Option<[u32; 2]> {
+        let pick = |v: &Option<Vec<u32>>| {
+            v.as_ref().and_then(|colors| {
+                if colors.len() >= 2 {
+                    Some([colors[0], colors[1]])
+                } else {
+                    None
+                }
+            })
+        };
+        self.user_profile
+            .as_ref()
+            .and_then(|d| pick(&d.theme_colors))
+            .or_else(|| pick(&self.theme_colors))
+    }
+
+    pub fn avatar_decoration_data(&self) -> Option<AvatarDecorationData> {
+        self.user
+            .as_ref()
+            .and_then(|u| u.avatar_decoration_data.clone())
+            .or_else(|| {
+                self.user_profile
+                    .as_ref()
+                    .and_then(|d| d.avatar_decoration_data.clone())
+            })
+            .or_else(|| self.avatar_decoration_data.clone())
+    }
+
     pub fn mutual_friends_count(&self) -> usize {
         self.mutual_friends_count
             .map(|c| c as usize)
@@ -134,5 +170,36 @@ impl UserProfile {
 
     pub fn is_nitro(&self) -> bool {
         self.premium_type.unwrap_or(0) > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_theme_colors_and_avatar_decoration_parse() {
+        let profile: UserProfile = serde_json::from_str(
+            r#"{
+                "user": {
+                    "id": "123456789012345678",
+                    "username": "mr",
+                    "avatar": "hash",
+                    "avatar_decoration_data": { "asset": "a_decoasset", "sku_id": "999" }
+                },
+                "user_profile": {
+                    "bio": "hi",
+                    "theme_colors": [10906623, 7031429]
+                },
+                "premium_type": 2
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(profile.theme_colors(), Some([0xa66bff, 0x6b4a85]));
+        let user = profile.user.unwrap();
+        assert_eq!(
+            user.avatar_decoration_url(256).as_deref(),
+            Some("https://cdn.discordapp.com/avatar-decoration-presets/a_decoasset.png?size=256&passthrough=false")
+        );
     }
 }
