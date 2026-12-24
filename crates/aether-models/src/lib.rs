@@ -22,8 +22,8 @@ pub use channel::{
 pub use guild::{Guild, Role};
 pub use member::Member;
 pub use message::{
-    Attachment, Embed, EmbedAuthor, EmbedImage, Message, MessageReference, Reaction, ReactionEmoji,
-    StickerItem,
+    Attachment, Embed, EmbedAuthor, EmbedImage, Message, MessageCall, MessageReference, Reaction,
+    ReactionEmoji, StickerItem,
 };
 pub use presence::{
     Activity, ActivityAssets, ActivityEmoji, ActivityTimestamps, CustomStatus, Presence,

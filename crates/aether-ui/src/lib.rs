@@ -19,6 +19,7 @@ pub mod display_name;
 pub mod icons;
 pub mod markdown;
 pub mod markdown_probe;
+pub mod official_icons;
 pub mod store;
 pub mod theme;
 pub mod textures;

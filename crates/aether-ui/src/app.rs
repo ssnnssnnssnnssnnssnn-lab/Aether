@@ -317,6 +317,16 @@ impl AetherApp {
                     participants: Vec::new(),
                     ringing,
                 });
+                if let Some(me) = store.me.clone() {
+                    demo::push_call_message(
+                        &mut store,
+                        dm_id,
+                        &me,
+                        chrono::Utc::now(),
+                        None,
+                        None,
+                    );
+                }
             }
             if ui.split(',').any(|f| f == "group") {
                 // Home context: the unnamed demo group DM (titled by its
@@ -1313,6 +1323,18 @@ impl AetherApp {
             participants: Vec::new(),
             ringing,
         });
+        if self.store.demo {
+            if let Some(me) = self.store.me.clone() {
+                demo::push_call_message(
+                    &mut self.store,
+                    channel_id,
+                    &me,
+                    chrono::Utc::now(),
+                    None,
+                    None,
+                );
+            }
+        }
         self.send_voice_state(Some(channel_id), video);
     }
 
@@ -1385,9 +1407,20 @@ impl AetherApp {
 
     /// Hang up / cancel an outgoing call (Gateway op 4 with channel_id null).
     pub fn end_call(&mut self) {
-        if let Some(call) = self.store.call.take() {
-            if call.phase != crate::store::CallPhase::Incoming {
-                self.send_voice_state(None, false);
+        let Some(call) = self.store.call.take() else {
+            return;
+        };
+        if call.phase != crate::store::CallPhase::Incoming {
+            self.send_voice_state(None, false);
+            if self.store.demo {
+                // Update the open call system message with its duration so it
+                // reads "started a call that lasted a few seconds." like the
+                // official MESSAGE_UPDATE after a call ends.
+                let duration_ms = call
+                    .started
+                    .map(|t| t.elapsed().as_millis() as u64)
+                    .unwrap_or_else(|| call.opened_at.elapsed().as_millis() as u64);
+                demo::finish_open_call_message(&mut self.store, call.channel_id, duration_ms);
             }
         }
     }
@@ -2086,10 +2119,33 @@ impl AetherApp {
                 }
             }
             UiEvent::MessageUpdated(m) => {
-                if let Some(list) = self.store.messages.get_mut(&m.channel_id) {
-                    if let Some(existing) = list.iter_mut().find(|e| e.id == m.id) {
-                        existing.content = m.content.clone();
-                        existing.edited_timestamp = m.edited_timestamp;
+                let channel_id = if m.channel_id != 0
+                    && self.store.messages.contains_key(&m.channel_id)
+                {
+                    Some(m.channel_id)
+                } else {
+                    self.store
+                        .messages
+                        .iter()
+                        .find(|(_, list)| list.iter().any(|e| e.id == m.id))
+                        .map(|(cid, _)| *cid)
+                        .or(Some(m.channel_id))
+                };
+                if let Some(cid) = channel_id {
+                    if let Some(list) = self.store.messages.get_mut(&cid) {
+                        if let Some(existing) = list.iter_mut().find(|e| e.id == m.id) {
+                            existing.content = m.content.clone();
+                            existing.edited_timestamp = m.edited_timestamp;
+                            // Call system messages get updated with their `call`
+                            // object (ended_timestamp / duration) when the call
+                            // ends; keep every call field from the update.
+                            if m.call.is_some() {
+                                existing.call = m.call.clone();
+                            }
+                            if existing.kind == 0 && m.kind != 0 {
+                                existing.kind = m.kind;
+                            }
+                        }
                     }
                 }
             }
@@ -3013,11 +3069,11 @@ impl AetherApp {
                 });
             });
 
-        // Floating account panel (official panels card spanning the bottom of
-        // the guild rail + channel sidebar).
-        if self.store.mode == Mode::Main {
-            views::user_panel::show(self, ctx);
-        }
+        // Voice-connected panel (when in a DM call) sits above the account
+        // card. Drawn before the account panel so its rounded border reads as
+        // the top half of one combined card.
+        views::voice_panel::show(self, ctx);
+        views::user_panel::show(self, ctx);
         if self.store.settings_open {
             views::settings::show(self, ctx);
         }

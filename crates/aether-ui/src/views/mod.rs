@@ -18,3 +18,4 @@ pub mod quick_switcher;
 pub mod settings;
 pub mod title_bar;
 pub mod user_panel;
+pub mod voice_panel;

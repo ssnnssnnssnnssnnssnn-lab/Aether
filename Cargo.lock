@@ -71,7 +71,7 @@ dependencies = [
 
 [[package]]
 name = "aether"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aether-auth",
  "aether-net",
@@ -86,7 +86,7 @@ dependencies = [
 
 [[package]]
 name = "aether-auth"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aes-gcm",
  "aether-common",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "aether-cache"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "egui",
  "image",
@@ -127,7 +127,7 @@ dependencies = [
 
 [[package]]
 name = "aether-common"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aether-models",
  "base64 0.23.1",
@@ -138,7 +138,7 @@ dependencies = [
 
 [[package]]
 name = "aether-models"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "chrono",
  "serde",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "aether-net"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aether-auth",
  "aether-common",
@@ -167,7 +167,7 @@ dependencies = [
 
 [[package]]
 name = "aether-ui"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "aether-auth",
  "aether-cache",

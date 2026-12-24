@@ -22,6 +22,78 @@ pub const ME: u64 = 800_000_000_000_000_001;
 pub const GROUP_DM: u64 = 940_000_000_000_000_004;
 pub const GROUP_NAMED: u64 = 940_000_000_000_000_005;
 
+/// Everyone who takes part in a demo DM / group-DM call: all recipients plus
+/// the current user.
+pub fn call_participants(store: &crate::store::Store, channel_id: u64) -> Vec<u64> {
+    let mut out = Vec::new();
+    if let Some(ch) = store.channels.get(&channel_id) {
+        for u in &ch.recipients {
+            if !out.contains(&u.id) {
+                out.push(u.id);
+            }
+        }
+    }
+    if let Some(me) = store.me.as_ref() {
+        if !out.contains(&me.id) {
+            out.push(me.id);
+        }
+    }
+    out
+}
+
+/// Push a local demo `type = 3` (CALL) system message matching the gateway's
+/// shape: `ended = None` renders "**name** started a call."; setting an end
+/// timestamp / duration renders "started a call that lasted …".
+pub fn push_call_message(
+    store: &mut crate::store::Store,
+    channel_id: u64,
+    author: &User,
+    started: chrono::DateTime<Utc>,
+    ended: Option<chrono::DateTime<Utc>>,
+    duration_ms: Option<u64>,
+) -> u64 {
+    let next_id = store
+        .messages
+        .get(&channel_id)
+        .and_then(|l| l.iter().map(|m| m.id).max())
+        .unwrap_or(950_000_000_000_000_000)
+        + 1;
+    let msg = Message {
+        id: next_id,
+        channel_id,
+        author: author.clone(),
+        content: String::new(),
+        timestamp: started,
+        kind: 3,
+        call: Some(MessageCall {
+            participants: call_participants(store, channel_id),
+            ended_timestamp: ended,
+            duration: duration_ms,
+        }),
+        ..Default::default()
+    };
+    store.messages.entry(channel_id).or_default().push(msg);
+    next_id
+}
+
+/// Mark the channel's most recent still-open call system message as ended with
+/// the given duration (mirrors the gateway `MESSAGE_UPDATE` after hang-up).
+pub fn finish_open_call_message(store: &mut crate::store::Store, channel_id: u64, duration_ms: u64) {
+    if let Some(list) = store.messages.get_mut(&channel_id) {
+        if let Some(m) = list.iter_mut().rev().find(|m| {
+            m.is_call()
+                && m.call.as_ref().is_some_and(|c| {
+                    c.ended_timestamp.is_none() && c.duration.is_none()
+                })
+        }) {
+            if let Some(c) = m.call.as_mut() {
+                c.ended_timestamp = Some(Utc::now());
+                c.duration = Some(duration_ms);
+            }
+        }
+    }
+}
+
 pub fn seed(store: &mut crate::store::Store) {
     use crate::store::Mode;
     store.mode = Mode::Main;
@@ -525,6 +597,18 @@ pub fn seed(store: &mut crate::store::Store) {
     msg(store, &nyx, 940_000_000_000_000_001, "hey! tried the passkey button yet? it should pop Windows Hello", 90);
     let me_user = store.me.clone().unwrap_or_default();
     msg(store, &me_user, 940_000_000_000_000_001, "not yet, still on password + TOTP", 88);
+    // Past DM calls (ended): compact call-system messages with duration.
+    for (mins_ago, secs) in [(8i64, 3u64), (6, 4)] {
+        let started = Utc::now() - chrono::Duration::minutes(mins_ago);
+        push_call_message(
+            store,
+            940_000_000_000_000_001,
+            &me_user,
+            started,
+            Some(started + chrono::Duration::milliseconds(secs as i64 * 1000)),
+            Some(secs * 1000),
+        );
+    }
     msg(
         store,
         &me_user,
@@ -875,5 +959,37 @@ impl Ticker {
             })
             .expect("failed to spawn demo ticker");
         Self { rx }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    #[test]
+    fn call_message_finishes_with_duration() {
+        let mut store = Store::default();
+        store.demo = true;
+        let author = User {
+            id: ME,
+            username: "aetherian".into(),
+            ..Default::default()
+        };
+        store.me = Some(author.clone());
+        let started = Utc::now();
+        let id = push_call_message(&mut store, 42, &author, started, None, None);
+        let m = store.messages.get(&42).unwrap().iter().find(|m| m.id == id).unwrap();
+        assert!(m.is_call());
+        assert!(!m.call_ended());
+        assert_eq!(m.call_duration_ms(), None);
+
+        finish_open_call_message(&mut store, 42, 3250);
+        let m = store.messages.get(&42).unwrap().iter().find(|m| m.id == id).unwrap();
+        assert!(m.call_ended());
+        assert_eq!(m.call_duration_ms(), Some(3250));
+        let call = m.call.as_ref().unwrap();
+        assert!(call.participants.contains(&ME));
     }
 }

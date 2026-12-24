@@ -2,14 +2,14 @@
 //! author grouping / date dividers / markdown, typing indicator, and the
 //! rounded composer with attach / GIF / emoji buttons.
 
-use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Sense, Vec2};
+use eframe::egui::{self, Align2, Color32, FontId, Id, Pos2, Rect, Sense, Vec2};
 use std::collections::HashMap;
 use std::time::Instant;
 
 use crate::app::AetherApp;
 use crate::icons::{draw, Icon};
 use crate::markdown;
-use crate::store::{group_with, same_local_day, Popout};
+use crate::store::{group_with, same_local_day, CallPhase, Popout};
 use crate::theme;
 use crate::textures::{avatar, group_avatar};
 use aether_models::{Message, Reaction};
@@ -64,7 +64,23 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         };
         let reserved = 24.0 + COMPOSER_H + reply_extra;
         let available = ui.available_height();
-        let messages_max = (available - reserved).max(80.0);
+        let show_stage = app
+            .store
+            .selected_channel
+            .is_some_and(|cid| crate::views::call::active_in_channel(app, cid));
+        let stage_h = if show_stage {
+            crate::views::call::STAGE_H
+        } else {
+            0.0
+        };
+        let messages_max = (available - reserved - stage_h).max(80.0);
+        if show_stage {
+            let width = ui.available_width();
+            let (stage_rect, _) =
+                ui.allocate_exact_size(Vec2::new(width, stage_h), Sense::hover());
+            crate::views::call::draw_stage(app, ui, stage_rect);
+            ui.add_space(0.0);
+        }
         messages(app, ui, messages_max);
         typing_row(app, ui);
         composer(app, ui);
@@ -87,13 +103,22 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
 /// the search box filters the open channel's messages.
 pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
     let cy = rect.center().y;
-    ui.painter().rect_filled(rect, 0.0, theme::CHAT_BG);
-    theme::hdivider(ui.painter(), rect.bottom() - 0.5, rect.left(), rect.right(), theme::c(0x26272b));
-
     let channel_id = app.store.selected_channel;
     let channel = channel_id.and_then(|id| app.store.channels.get(&id).cloned());
     let is_dm = channel.as_ref().map(|c| c.is_dm()).unwrap_or(false);
     let is_group_dm = channel.as_ref().map(|c| c.is_group_dm()).unwrap_or(false);
+    // While a DM call is connected the header sits on the black call backdrop
+    // (official call container covers header + call stage).
+    let in_call = channel_id.is_some_and(|cid| crate::views::call::active_in_channel(app, cid));
+    let header_bg = if in_call {
+        Color32::BLACK
+    } else {
+        theme::CHAT_BG
+    };
+    ui.painter().rect_filled(rect, 0.0, header_bg);
+    if !in_call {
+        theme::hdivider(ui.painter(), rect.bottom() - 0.5, rect.left(), rect.right(), theme::c(0x26272b));
+    }
     // One-to-one DM identity (group DMs render the group name + composite PFP).
     let recipient = if is_dm && !is_group_dm {
         channel.as_ref().and_then(|c| {
@@ -271,11 +296,12 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                             .store
                             .call
                             .as_ref()
-                            .is_some_and(|c| c.channel_id == cid && c.phase != crate::store::CallPhase::Incoming);
-                        if same_call {
-                            app.end_call();
-                        } else {
-                            app.start_call(cid, video);
+                            .filter(|c| c.channel_id == cid && c.phase != crate::store::CallPhase::Incoming)
+                            .map(|c| c.video);
+                        match same_call {
+                            Some(active_video) if active_video == video => app.end_call(),
+                            Some(_) => app.toggle_call_video(),
+                            None => app.start_call(cid, video),
                         }
                     }
                 }
@@ -302,7 +328,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     Pos2::new(rect.left() + 26.0, cy),
                     Vec2::splat(28.0),
                 );
-                group_avatar(ui.painter(), av, &app.textures, ch, theme::CHAT_BG, None);
+                group_avatar(ui.painter(), av, &app.textures, ch, header_bg, None);
                 let name_x = rect.left() + 48.0;
                 let max_w = (content_right - name_x).max(40.0);
                 let name_rect = theme::text_fit(
@@ -349,21 +375,10 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     &app.textures,
                     &user,
                     Some(app.store.indicator_of(user.id)),
-                    theme::CHAT_BG,
+                    header_bg,
                 );
                 let name_x = rect.left() + 48.0;
                 let max_w = (content_right - name_x).max(40.0);
-                // Two-line DM header: name above, activity / status below.
-                let name_rect = crate::display_name::paint_name(
-                    ui.painter(),
-                    Pos2::new(name_x, cy - 8.5),
-                    Align2::LEFT_CENTER,
-                    user.display_name(),
-                    user.display_name_styles.as_ref(),
-                    15.5,
-                    theme::TEXT_BRIGHT,
-                    Some(max_w),
-                );
                 let sub = app.store.activity_of(user.id).unwrap_or_else(|| {
                     match app.store.status_of(user.id) {
                         aether_models::PresenceStatus::Online => "Online".to_string(),
@@ -373,15 +388,53 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                         aether_models::PresenceStatus::Offline => "Offline".to_string(),
                     }
                 });
-                theme::text_fit(
-                    ui.painter(),
-                    Pos2::new(name_x, cy + 9.0),
-                    Align2::LEFT_CENTER,
-                    &sub,
-                    11.5,
-                    theme::TEXT_MUTED,
-                    max_w,
-                );
+                let name_rect = if in_call {
+                    // Official in-call DM header: single line, display name
+                    // followed by the activity/status text on black.
+                    let nr = crate::display_name::paint_name(
+                        ui.painter(),
+                        Pos2::new(name_x, cy),
+                        Align2::LEFT_CENTER,
+                        user.display_name(),
+                        user.display_name_styles.as_ref(),
+                        15.5,
+                        theme::TEXT_BRIGHT,
+                        Some(max_w),
+                    );
+                    let sub_x = (nr.right() + 10.0).min(content_right - 24.0);
+                    theme::text_fit(
+                        ui.painter(),
+                        Pos2::new(sub_x, cy),
+                        Align2::LEFT_CENTER,
+                        &sub,
+                        13.0,
+                        theme::TEXT_MUTED,
+                        (content_right - sub_x).max(20.0),
+                    );
+                    nr
+                } else {
+                    // Two-line DM header: name above, activity / status below.
+                    let nr = crate::display_name::paint_name(
+                        ui.painter(),
+                        Pos2::new(name_x, cy - 8.5),
+                        Align2::LEFT_CENTER,
+                        user.display_name(),
+                        user.display_name_styles.as_ref(),
+                        15.5,
+                        theme::TEXT_BRIGHT,
+                        Some(max_w),
+                    );
+                    theme::text_fit(
+                        ui.painter(),
+                        Pos2::new(name_x, cy + 9.0),
+                        Align2::LEFT_CENTER,
+                        &sub,
+                        11.5,
+                        theme::TEXT_MUTED,
+                        max_w,
+                    );
+                    nr
+                };
                 right_edge = name_rect.right();
                 let _ = right_edge;
                 // Clicking the recipient opens their profile popout.
@@ -723,30 +776,44 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
                 }
 
                 let grouped = prev.as_ref().map(|p| group_with(p, m)).unwrap_or(false);
+                let prev_call = prev.as_ref().is_some_and(|p| p.is_call());
                 // Official Discord cozy message rhythm (default message
                 // spacing 16): wrapper padding 2px top/bottom, groupStart
                 // margin-top 17px (spacing + 1px), so the distance from the
                 // previous wrapper's bottom to the next header is 17 + 2 =
                 // 19px. Grouped messages sit 2px apart (just the next padding).
+                // Compact call system messages form a tight 30px stack.
                 let gap = if prev.is_none() || new_day {
                     8.0
                 } else if grouped {
                     2.0
+                } else if m.is_call() {
+                    if prev_call {
+                        2.0
+                    } else {
+                        12.0
+                    }
+                } else if prev_call {
+                    12.0
                 } else {
                     19.0
                 };
                 ui.add_space(gap);
-                message_row(
-                    app,
-                    ui,
-                    m,
-                    grouped,
-                    guild_id,
-                    &users,
-                    &channels,
-                    &mut spoiler_closures,
-                    &mut open_links,
-                );
+                if m.is_call() {
+                    call_message_row(app, ui, m, guild_id, &users, &channels);
+                } else {
+                    message_row(
+                        app,
+                        ui,
+                        m,
+                        grouped,
+                        guild_id,
+                        &users,
+                        &channels,
+                        &mut spoiler_closures,
+                        &mut open_links,
+                    );
+                }
                 prev = Some(m.clone());
             }
             ui.add_space(12.0);
@@ -1283,6 +1350,213 @@ fn paint_hover_bar(
             }
         }
         bx += 24.0;
+    }
+}
+
+/// Compact `type = 3` (CALL) system message row, matching the official
+/// `DMCall` renderer:
+/// `[green phone icon]  **username** started a call that lasted a few seconds. 17:04`
+/// (no avatar/header; icon occupies the avatar column and the text aligns with
+/// normal message content). Missed calls use the grey receiver icon and
+/// "You missed a call from …"; a still-active call the user isn't in gets a
+/// clickable "Join Call" action.
+fn call_message_row(
+    app: &mut AetherApp,
+    ui: &mut egui::Ui,
+    m: &Message,
+    guild_id: Option<u64>,
+    _users: &HashMap<u64, String>,
+    _channels: &HashMap<u64, String>,
+) {
+    const ROW_H: f32 = 22.0;
+    const CONTENT_X: f32 = 80.0;
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_H), Sense::hover());
+    let row_top = rect.top();
+    if app.store.pending_jump == Some((m.channel_id, m.id)) {
+        ui.scroll_to_rect(
+            Rect::from_min_size(rect.min, Vec2::new(width, 48.0)).expand2(Vec2::new(0.0, 48.0)),
+            Some(egui::Align::Center),
+        );
+        app.store.pending_jump = None;
+        app.store.flash_message = Some((m.id, Instant::now()));
+    }
+
+    let p = ui.painter().clone();
+    let base_left = rect.left();
+    let cy = rect.center().y + 0.5;
+    let me_id = app.store.me.as_ref().map(|me| me.id);
+    let call = m.call.as_ref();
+    let missed = call.is_some_and(|c| {
+        c.ended_timestamp.is_some()
+            && !me_id.is_some_and(|me| c.participants.contains(&me))
+            && !me_id.is_some_and(|me| m.author.id == me)
+    });
+    let active = call.is_some() && !m.call_ended();
+
+    // Green phone icon (or grey missed-call receiver) centred in the avatar
+    // column, matching the official 18px SVG system-message icon.
+    let icon = if missed {
+        crate::official_icons::OfficialIcon::CallMissed
+    } else {
+        crate::official_icons::OfficialIcon::CallStarted
+    };
+    let icon_col = if missed {
+        theme::TEXT_MUTED
+    } else {
+        crate::views::call::CALL_GREEN
+    };
+    crate::official_icons::draw_at(
+        &p,
+        icon,
+        Pos2::new(base_left + 40.0, cy),
+        14.0,
+        icon_col,
+    );
+
+    let name = m.author.display_name().to_string();
+    let name_col = app.store.message_color_for(guild_id, m.author.id);
+
+    if missed {
+        let prefix = "You missed a call from ";
+        let prefix_rect = p.text(
+            Pos2::new(base_left + CONTENT_X, cy),
+            Align2::LEFT_CENTER,
+            prefix,
+            FontId::proportional(16.0),
+            theme::TEXT_MUTED,
+        );
+        let name_rect = crate::display_name::paint_name(
+            &p,
+            Pos2::new(prefix_rect.right(), cy),
+            Align2::LEFT_CENTER,
+            &name,
+            m.author.display_name_styles.as_ref(),
+            16.0,
+            name_col,
+            None,
+        );
+        let suffix = match m.call_duration_ms().map(crate::views::call::humanize_duration) {
+            Some(d) => format!(" that lasted {d}."),
+            None => ".".to_string(),
+        };
+        let rest_rect = p.text(
+            Pos2::new(name_rect.right(), cy),
+            Align2::LEFT_CENTER,
+            &suffix,
+            FontId::proportional(16.0),
+            theme::TEXT_MUTED,
+        );
+        let ts = call_timestamp_label(m);
+        p.text(
+            Pos2::new(rest_rect.right() + 6.0, cy),
+            Align2::LEFT_CENTER,
+            &ts,
+            FontId::proportional(12.0),
+            theme::TEXT_MUTED,
+        );
+        return;
+    }
+
+    let name_rect = crate::display_name::paint_name(
+        &p,
+        Pos2::new(base_left + CONTENT_X, cy),
+        Align2::LEFT_CENTER,
+        &name,
+        m.author.display_name_styles.as_ref(),
+        16.0,
+        name_col,
+        None,
+    );
+    let name_hit = name_rect.expand2(Vec2::new(2.0, 4.0));
+    let name_resp = ui
+        .interact(name_hit, Id::new("call-msg-name").with(m.id), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if name_resp.clicked() {
+        app.store.popout = Some(Popout::Profile {
+            user_id: m.author.id,
+            at: Pos2::new(name_rect.left(), row_top + 30.0),
+        });
+    }
+
+    let rest = match m.call_duration_ms().map(crate::views::call::humanize_duration) {
+        Some(d) => format!(" started a call that lasted {d}."),
+        None => " started a call.".to_string(),
+    };
+    let rest_rect = p.text(
+        Pos2::new(name_rect.right(), cy),
+        Align2::LEFT_CENTER,
+        &rest,
+        FontId::proportional(16.0),
+        theme::TEXT_MUTED,
+    );
+
+    let mut tail_x = rest_rect.right();
+
+    // "— Join Call" action when the call message belongs to a still-active
+    // call we're not connected to (official `DMCall` joinable state).
+    let joinable = active
+        && app
+            .store
+            .call
+            .as_ref()
+            .map_or(true, |c| c.channel_id != m.channel_id || c.phase == CallPhase::Incoming);
+    if joinable {
+        let dash = " — ";
+        let dash_rect = p.text(
+            Pos2::new(tail_x, cy),
+            Align2::LEFT_CENTER,
+            dash,
+            FontId::proportional(16.0),
+            theme::TEXT_MUTED,
+        );
+        let link_x = dash_rect.right();
+        let link_rect = p.text(
+            Pos2::new(link_x, cy),
+            Align2::LEFT_CENTER,
+            "Join Call",
+            FontId::proportional(16.0),
+            theme::TEXT_LINK,
+        );
+        let link_resp = ui
+            .interact(
+                link_rect.expand2(Vec2::new(2.0, 4.0)),
+                Id::new("call-msg-join").with(m.id),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if link_resp.hovered() {
+            p.line_segment(
+                [
+                    Pos2::new(link_rect.left(), link_rect.bottom() - 1.0),
+                    Pos2::new(link_rect.right(), link_rect.bottom() - 1.0),
+                ],
+                egui::Stroke::new(1.0_f32, theme::TEXT_LINK),
+            );
+        }
+        if link_resp.clicked() {
+            app.start_call(m.channel_id, false);
+        }
+        tail_x = link_rect.right();
+    }
+
+    let ts = call_timestamp_label(m);
+    p.text(
+        Pos2::new(tail_x + 6.0, cy),
+        Align2::LEFT_CENTER,
+        &ts,
+        FontId::proportional(12.0),
+        theme::TEXT_MUTED,
+    );
+}
+
+fn call_timestamp_label(m: &Message) -> String {
+    let dt: DateTime<Local> = m.timestamp.into();
+    let today = Local::now().date_naive();
+    if dt.date_naive() == today {
+        dt.format("%H:%M").to_string()
+    } else {
+        dt.format("%m/%d/%Y %H:%M").to_string()
     }
 }
 

@@ -91,10 +91,32 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             let p = ui.painter().clone();
 
             // Floating panels card: rounded #36373e surface + subtle border.
-            theme::round_rect(&p, card, 8.0, CARD_BG);
+            // While a call is active the voice-connected panel sits directly
+            // above it, so the card joins flush (square top corners).
+            let joined = crate::views::call::visible_call(app).is_some();
+            let card_radius = if joined {
+                egui::CornerRadius {
+                    nw: 0,
+                    ne: 0,
+                    sw: 8,
+                    se: 8,
+                }
+            } else {
+                egui::CornerRadius {
+                    nw: 8,
+                    ne: 8,
+                    sw: 8,
+                    se: 8,
+                }
+            };
+            p.add(egui::Shape::Rect(egui::epaint::RectShape::filled(
+                card,
+                card_radius,
+                CARD_BG,
+            )));
             p.rect_stroke(
                 card,
-                8.0,
+                card_radius,
                 egui::Stroke::new(1.0_f32, theme::rgba(0x97979f, 10)),
                 egui::StrokeKind::Inside,
             );

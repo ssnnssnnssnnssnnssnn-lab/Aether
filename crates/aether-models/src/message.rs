@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
 use crate::channel::Channel;
-use crate::snowflake::{de_opt_snowflake, de_snowflake};
+use crate::snowflake::{de_opt_snowflake, de_snowflake, de_snowflake_vec};
 use crate::user::User;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -37,6 +37,42 @@ pub struct Message {
     /// Stickers attached to this message (Discord default stickers or guild
     /// stickers). Sticker-only messages have an empty `content`.
     pub sticker_items: Vec<StickerItem>,
+    /// Present on `type = 3` (CALL) system messages: who took part in the DM /
+    /// group call, when it ended and (when Discord includes it) its duration.
+    pub call: Option<MessageCall>,
+}
+
+/// The `call` object attached to a `type = 3` call system message.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageCall {
+    #[serde(deserialize_with = "de_snowflake_vec")]
+    pub participants: Vec<u64>,
+    pub ended_timestamp: Option<DateTime<Utc>>,
+    /// Duration in milliseconds (when the gateway includes it directly).
+    #[serde(default, deserialize_with = "de_opt_millis")]
+    pub duration: Option<u64>,
+}
+
+fn de_opt_millis<'de, D>(deserializer: D) -> Result<Option<u64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Num(u64),
+        Float(f64),
+        Str(String),
+        Null,
+        Other(serde::de::IgnoredAny),
+    }
+    Ok(match Raw::deserialize(deserializer)? {
+        Raw::Num(n) => Some(n),
+        Raw::Float(f) => Some(f.max(0.0) as u64),
+        Raw::Str(s) => s.trim().parse::<u64>().ok(),
+        Raw::Null | Raw::Other(_) => None,
+    })
 }
 
 /// One sticker in `message.sticker_items`.
@@ -69,6 +105,7 @@ impl Default for Message {
             referenced_message: None,
             thread: None,
             sticker_items: Vec::new(),
+            call: None,
         }
     }
 }
@@ -77,6 +114,30 @@ impl Message {
     /// Discord message types that render like normal text (0 = DEFAULT, 19 = REPLY).
     pub fn is_normal(&self) -> bool {
         self.kind == 0 || self.kind == 19
+    }
+
+    /// Discord message type 3 = CALL (DM / group DM call system message).
+    pub fn is_call(&self) -> bool {
+        self.kind == 3
+    }
+
+    /// Call duration in milliseconds (from `call.duration` when present,
+    /// otherwise derived from `call.ended_timestamp - message.timestamp`).
+    pub fn call_duration_ms(&self) -> Option<u64> {
+        let call = self.call.as_ref()?;
+        if let Some(ms) = call.duration {
+            return Some(ms);
+        }
+        let ended = call.ended_timestamp?;
+        let ms = (ended - self.timestamp).num_milliseconds();
+        Some(ms.max(0) as u64)
+    }
+
+    /// Whether the call this system message belongs to has already ended.
+    pub fn call_ended(&self) -> bool {
+        self.call
+            .as_ref()
+            .is_some_and(|c| c.ended_timestamp.is_some() || c.duration.is_some())
     }
 }
 
@@ -183,4 +244,65 @@ pub struct EmbedImage {
 pub struct EmbedAuthor {
     pub name: Option<String>,
     pub icon_url: Option<String>,
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn call_system_message_parses_and_computes_duration() {
+        let raw = r#"{
+            "id": "950000000000000001",
+            "channel_id": "940000000000000001",
+            "author": {"id": "800000000000000001", "username": "aetherian", "discriminator": "0"},
+            "content": "",
+            "timestamp": "2026-12-24T18:04:00.000Z",
+            "type": 3,
+            "call": {
+                "participants": ["800000000000000001", "800000000000000101"],
+                "ended_timestamp": "2026-12-24T18:04:03.250Z"
+            }
+        }"#;
+        let m: Message = serde_json::from_str(raw).expect("call message parses");
+        assert!(m.is_call());
+        assert!(!m.is_normal());
+        let call = m.call.as_ref().expect("call object");
+        assert_eq!(call.participants, vec![800_000_000_000_000_001, 800_000_000_000_000_101]);
+        assert!(m.call_ended());
+        assert_eq!(m.call_duration_ms(), Some(3250));
+    }
+
+    #[test]
+    fn active_call_message_has_no_duration_and_accepts_direct_duration() {
+        let active: Message = serde_json::from_str(
+            r#"{
+                "id": "1",
+                "channel_id": "2",
+                "author": {"id": "3", "username": "a", "discriminator": "0"},
+                "content": "",
+                "timestamp": "2026-12-24T18:04:00.000Z",
+                "type": 3,
+                "call": {"participants": ["3"], "ended_timestamp": null}
+            }"#,
+        )
+        .unwrap();
+        assert!(!active.call_ended());
+        assert_eq!(active.call_duration_ms(), None);
+
+        let direct: Message = serde_json::from_str(
+            r#"{
+                "id": "1",
+                "channel_id": "2",
+                "author": {"id": "3", "username": "a", "discriminator": "0"},
+                "content": "",
+                "timestamp": "2026-12-24T18:04:00.000Z",
+                "type": 3,
+                "call": {"participants": ["3"], "duration": 12000}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(direct.call_duration_ms(), Some(12000));
+    }
 }

@@ -577,28 +577,20 @@ pub fn draw(p: &Painter, icon: Icon, rect: Rect, color: Color32, sw: f32) {
             draw_clyde(p, rect, color, Color32::TRANSPARENT);
         }
         Icon::Phone => {
-            // handset: an arc from top-left curving to bottom-right with ear pieces
-            let pts = arc_points(Pos2::new(c.x - r * 0.2, c.y - r * 0.2), r * 0.95, 195.0, 105.0, 18);
-            p.add(eframe::epaint::PathShape::line(pts, Stroke::new(sw + 0.8, color)));
-            let a = Pos2::new(c.x - r * 0.66, c.y - r * 0.42);
-            let b = Pos2::new(c.x + r * 0.42, c.y + r * 0.66);
-            p.line_segment([a, Pos2::new(a.x + r * 0.26, a.y - r * 0.16)], Stroke::new(sw + 2.0, color));
-            p.line_segment([b, Pos2::new(b.x - r * 0.16, b.y + r * 0.26)], Stroke::new(sw + 2.0, color));
+            crate::official_icons::draw(
+                p,
+                crate::official_icons::OfficialIcon::PhoneCall,
+                rect,
+                color,
+            );
         }
         Icon::Video => {
-            p.rect_stroke(
-                Rect::from_center_size(Pos2::new(c.x - r * 0.18, c.y), Vec2::new(r * 1.05, r * 0.86)),
-                r * 0.18,
-                stroke,
-                eframe::epaint::StrokeKind::Middle,
+            crate::official_icons::draw(
+                p,
+                crate::official_icons::OfficialIcon::Video,
+                rect,
+                color,
             );
-            let lens = vec![
-                Pos2::new(c.x + r * 0.38, c.y - r * 0.16),
-                Pos2::new(c.x + r * 0.74, c.y - r * 0.38),
-                Pos2::new(c.x + r * 0.74, c.y + r * 0.38),
-                Pos2::new(c.x + r * 0.38, c.y + r * 0.16),
-            ];
-            p.add(eframe::epaint::PathShape::convex_polygon(lens, color, Stroke::NONE));
         }
         Icon::AddUser => {
             p.circle_stroke(Pos2::new(c.x - r * 0.22, c.y - r * 0.25), r * 0.3, stroke);
