@@ -76,6 +76,11 @@ pub struct AetherApp {
     login_tick: std::time::Instant,
     /// Guild-rail hover state from the previous frame (see the rail view).
     pub rail_hover: crate::views::guild_sidebar::RailHover,
+    /// Official Discord splash window shown during startup (`Mode::Splash`).
+    splash: Option<views::splash::SplashState>,
+    /// Mode to enter once the splash finishes (Login, or Main when a stored
+    /// session is being restored).
+    splash_next: Mode,
 }
 
 impl AetherApp {
@@ -402,6 +407,8 @@ impl AetherApp {
             login_page_failed: false,
             login_tick: std::time::Instant::now(),
             rail_hover: Default::default(),
+            splash: None,
+            splash_next: Mode::Login,
         };
         if start_demo
             && std::env::var("AETHER_DEBUG_UI")
@@ -432,6 +439,13 @@ impl AetherApp {
                 None
             };
             app.open_new_thread(demo::GENERAL, mid);
+        }
+        // Start on the official Discord splash screen; once it finishes the
+        // window resizes into the main client and enters the saved mode.
+        if views::splash::should_show(start_demo) {
+            app.splash_next = app.store.mode;
+            app.store.mode = Mode::Splash;
+            app.splash = Some(views::splash::SplashState::new());
         }
         app
     }
@@ -1736,6 +1750,7 @@ impl AetherApp {
             .unwrap_or_default();
         let ready = (self.store.demo
             || self.store.me.is_some()
+            || self.store.mode == Mode::Splash
             || started.elapsed() > std::time::Duration::from_secs(10))
             && started.elapsed() >= min_wait;
         if frames > 40
@@ -2802,6 +2817,45 @@ impl eframe::App for AetherApp {
         // 2. upload finished image decodes
         self.textures.pump(ctx);
 
+        // 2b. startup splash window (official Discord updater splash)
+        if self.store.mode == Mode::Splash {
+            let action = match self.splash.as_mut() {
+                Some(splash) => splash.update(ctx),
+                None => views::splash::SplashAction::Finished,
+            };
+            match action {
+                views::splash::SplashAction::Continue => {
+                    self.maybe_screenshot(ctx);
+                    return;
+                }
+                views::splash::SplashAction::StartClosing => {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+                        1400.0, 860.0,
+                    )));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
+                        960.0, 560.0,
+                    )));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Resizable(true));
+                    let target = egui::vec2(1400.0, 860.0);
+                    if let Some(ms) = ctx.input(|i| i.viewport().monitor_size) {
+                        if ms.x > 1.0 && ms.y > 1.0 {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(
+                                egui::pos2((ms.x - target.x) / 2.0, (ms.y - target.y) / 2.0),
+                            ));
+                        }
+                    }
+                    self.maybe_screenshot(ctx);
+                    return;
+                }
+                views::splash::SplashAction::Finished => {
+                    self.store.mode = self.splash_next;
+                    self.splash = None;
+                    ctx.request_repaint();
+                    // Fall through and draw the normal UI at the new size.
+                }
+            }
+        }
+
         // 3. glue the embedded login page to its parent window
         if self.login_page.is_some() {
             self.pump_login_page();
@@ -2900,6 +2954,7 @@ impl eframe::App for AetherApp {
         }
         views::title_bar::show(self, ctx);
         match self.store.mode {
+            Mode::Splash => {}
             Mode::Login => views::login::show(self, ctx),
             Mode::Main => {
                 self.show_main(ctx);

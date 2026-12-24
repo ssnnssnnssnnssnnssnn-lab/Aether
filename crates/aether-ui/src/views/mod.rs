@@ -16,6 +16,7 @@ pub mod profile_blocks;
 pub mod profile_info;
 pub mod quick_switcher;
 pub mod settings;
+pub mod splash;
 pub mod title_bar;
 pub mod user_panel;
 pub mod voice_panel;

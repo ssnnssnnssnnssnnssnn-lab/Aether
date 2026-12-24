@@ -128,15 +128,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let net = Net::spawn();
     let start_demo = std::env::args().any(|a| a == "--demo");
+    let with_splash = aether_ui::views::splash::should_show(start_demo);
+
+    // The official Discord splash window is 300x350 (300x300 on macOS),
+    // frameless, non-resizable and centered. Once startup finishes the app
+    // resizes this same viewport to the 1400x860 main client.
+    let (initial_size, min_size) = if with_splash {
+        (
+            [aether_ui::views::splash::WIDTH, aether_ui::views::splash::HEIGHT],
+            [aether_ui::views::splash::WIDTH, aether_ui::views::splash::HEIGHT],
+        )
+    } else {
+        ([1400.0, 860.0], [960.0, 560.0])
+    };
 
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Aether")
-            .with_inner_size([1400.0, 860.0])
-            .with_min_inner_size([960.0, 560.0])
+            .with_inner_size(initial_size)
+            .with_min_inner_size(min_size)
+            .with_resizable(!with_splash)
             // Frameless: the app draws Discord's own title bar (back/forward,
             // centered context title, window controls) and edge resize zones.
             .with_decorations(false),
+        // Match Discord's `center: true` on the splash (and center the main
+        // window on first launch too).
+        centered: true,
         renderer: eframe::Renderer::Glow,
         ..Default::default()
     };

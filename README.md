@@ -22,6 +22,9 @@ login page (it is preinstalled on Windows 11 and most Windows 10 systems).
 
 ## Features
 
+- **Official startup splash**: centered 300×350 frameless Discord splash window
+  with the bundled animated connecting WebP, updater status text, and progress
+  bar states, then resizing into the main client.
 - **Discord-style shell**: frameless title bar, guild rail, channel/DM sidebar,
   virtualized message feed, member list, DM profile panel and floating account
   panel.

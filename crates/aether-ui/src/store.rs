@@ -16,6 +16,7 @@ use crate::theme;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
+    Splash,
     Login,
     Main,
 }
