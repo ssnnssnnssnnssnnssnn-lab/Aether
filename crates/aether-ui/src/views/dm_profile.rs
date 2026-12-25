@@ -114,13 +114,14 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         Vec2::splat(80.0),
     );
     painter.circle_filled(av.center(), 43.0, avatar_bg);
+    // Profile card status cutout: always black (not the profile theme colour).
     avatar(
         &painter,
         av,
         &app.textures,
         &resolved.user,
         Some(app.store.indicator_of(resolved.user.id)),
-        avatar_bg,
+        Color32::BLACK,
     );
 
     let x0 = card.left() + 16.0;

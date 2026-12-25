@@ -585,13 +585,14 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
                 Vec2::splat(80.0),
             );
             ui.painter().circle_filled(av.center(), 43.0, card_bg);
+            // Profile card status cutout is always black, never the profile theme colour.
             avatar(
                 ui.painter(),
                 av,
                 &app.textures,
                 &resolved.user,
                 Some(app.store.indicator_of(resolved.user.id)),
-                card_bg,
+                Color32::BLACK,
             );
 
             // name + tag (+ pronouns)
@@ -826,13 +827,14 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 Vec2::splat(80.0),
             );
             painter.circle_filled(av.center(), 43.0, card_bg);
+            // Profile card status cutout is always black, never the profile theme colour.
             avatar(
                 &painter,
                 av,
                 &app.textures,
                 &resolved.user,
                 Some(app.store.indicator_of(resolved.user.id)),
-                card_bg,
+                Color32::BLACK,
             );
 
             // Name + username (+ pronouns).
