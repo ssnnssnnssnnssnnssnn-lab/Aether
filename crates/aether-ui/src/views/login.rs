@@ -131,6 +131,9 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 app.enter_demo();
             }
         });
+    if app.store.login.reset_link_open {
+        reset_link_modal(app, ctx);
+    }
 }
 
 fn card_bg(ui: &mut egui::Ui, rect: Rect) {
@@ -282,6 +285,33 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             theme::TEXT_LINK
         },
     );
+    // In-app recovery: paste either Discord's password-reset link or the
+    // one-time login link from the recovery email and finish in Aether.
+    let email_link = Rect::from_min_size(
+        Pos2::new(x + CARD_W - 64.0 - 132.0, y),
+        Vec2::new(132.0, 20.0),
+    );
+    let el_resp = ui
+        .allocate_rect(email_link, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().text(
+        Pos2::new(email_link.right(), y),
+        Align2::RIGHT_TOP,
+        "Use emailed link",
+        egui::FontId::proportional(12.5),
+        if el_resp.hovered() {
+            theme::TEXT_BRIGHT
+        } else {
+            theme::TEXT_LINK
+        },
+    );
+    if el_resp.clicked() && !resetting {
+        app.store.login.reset_link_open = true;
+        app.store.login.reset_link_error = None;
+        app.store.login.reset_mfa_token = None;
+        app.store.login.reset_mfa_ticket = None;
+        app.store.login.reset_mfa_methods.clear();
+    }
     if fresp.clicked() && !resetting {
         let login = app.store.login.login.trim().to_string();
         if login.is_empty() {
@@ -547,4 +577,349 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
 fn qr_focused_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
     // Same as qr_card but bigger — reuse it.
     qr_card(app, ui, rect);
+}
+
+
+/// In-app password recovery modal: paste the link from Discord's recovery
+/// email (standard `/reset#token=...` link or `/login/one-time?token=...` link),
+/// choose a new password, and let Aether redeem it and sign in directly.
+fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
+    let screen = ctx.screen_rect();
+    let mut close = false;
+    let mut submit_link: Option<(String, String)> = None;
+    let mut submit_mfa: Option<(String, String, String, String, String)> = None;
+    let mut toggle_method = false;
+
+    egui::Area::new(Id::new("reset-link-modal"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(Pos2::ZERO)
+        .show(ctx, |ui| {
+            let login = &mut app.store.login;
+            let is_mfa = login.reset_mfa_token.is_some();
+            let w = 440.0_f32.min((screen.width() - 32.0).max(320.0));
+            let h = if is_mfa { 302.0 } else { 444.0 };
+            let shield = ui.allocate_rect(screen, Sense::click());
+            ui.painter().rect_filled(screen, 0.0, theme::rgba(0x000000, 150));
+            let card = Rect::from_center_size(screen.center(), Vec2::new(w, h));
+            let _card_hit = ui.interact(card, Id::new("reset-link-card"), Sense::click());
+            if shield.clicked() && !login.reset_link_busy {
+                close = true;
+            }
+            theme::round_rect(ui.painter(), card, 8.0, theme::c(0x313338));
+            let x = card.left() + 24.0;
+            let inner_w = w - 48.0;
+            let p = ui.painter().clone();
+
+            // Close X.
+            let close_rect = Rect::from_center_size(
+                Pos2::new(card.right() - 26.0, card.top() + 28.0),
+                Vec2::splat(28.0),
+            );
+            let cresp = ui
+                .interact(close_rect, Id::new("reset-link-close"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if cresp.hovered() {
+                theme::round_rect(&p, close_rect, 4.0, theme::c(0x3a3c42));
+            }
+            draw(&p, Icon::Close, close_rect.shrink(6.0), theme::TEXT_MUTED, 1.8);
+            if cresp.clicked() && !login.reset_link_busy {
+                close = true;
+            }
+
+            if is_mfa {
+                p.text(
+                    Pos2::new(x, card.top() + 32.0),
+                    Align2::LEFT_CENTER,
+                    "Two-factor authentication",
+                    egui::FontId::proportional(20.0),
+                    theme::TEXT_BRIGHT,
+                );
+                let method_label = match login.reset_mfa_method.as_str() {
+                    "backup" => "backup code",
+                    "totp" => "authenticator code",
+                    other => other,
+                };
+                p.text(
+                    Pos2::new(x, card.top() + 66.0),
+                    Align2::LEFT_TOP,
+                    format!("Enter the 6-digit code from your {method_label} to finish resetting your password."),
+                    egui::FontId::proportional(13.0),
+                    theme::TEXT_MUTED,
+                );
+                label(ui, Pos2::new(x, card.top() + 110.0), "Authentication code");
+                let code_rect = Rect::from_min_size(
+                    Pos2::new(x, card.top() + 128.0),
+                    Vec2::new(inner_w, 40.0),
+                );
+                input_box(ui, code_rect, &mut login.reset_mfa_code, "123456", false);
+                if login.reset_mfa_methods.iter().any(|m| m == "totp")
+                    && login.reset_mfa_methods.iter().any(|m| m == "backup")
+                {
+                    let toggle = Rect::from_min_size(
+                        Pos2::new(x, card.top() + 176.0),
+                        Vec2::new(180.0, 20.0),
+                    );
+                    let tr = ui
+                        .allocate_rect(toggle, Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    p.text(
+                        Pos2::new(x, card.top() + 180.0),
+                        Align2::LEFT_CENTER,
+                        if login.reset_mfa_method == "totp" {
+                            "Use a backup code instead"
+                        } else {
+                            "Use an authenticator code instead"
+                        },
+                        egui::FontId::proportional(12.0),
+                        theme::TEXT_LINK,
+                    );
+                    if tr.clicked() {
+                        toggle_method = true;
+                    }
+                }
+                if let Some(err) = login.reset_link_error.clone() {
+                    let g = p.layout(
+                        err,
+                        egui::FontId::proportional(12.0),
+                        theme::RED,
+                        inner_w,
+                    );
+                    p.galley(Pos2::new(x, card.top() + 202.0), g, theme::RED);
+                }
+                let btn = Rect::from_min_size(
+                    Pos2::new(x, card.bottom() - 66.0),
+                    Vec2::new(inner_w, 42.0),
+                );
+                let label_text = if login.reset_link_busy {
+                    "Verifying..."
+                } else {
+                    "Verify & Reset Password"
+                };
+                if theme::button(
+                    ui,
+                    btn,
+                    label_text,
+                    if login.reset_link_busy {
+                        theme::BLURPLE_HOVER
+                    } else {
+                        theme::BLURPLE
+                    },
+                    Color32::WHITE,
+                    4.0,
+                    14.5,
+                ) && !login.reset_link_busy
+                {
+                    let code = login.reset_mfa_code.trim().to_string();
+                    if code.is_empty() {
+                        login.reset_link_error = Some("Enter your authentication code.".into());
+                    } else if let (Some(token), Some(ticket)) = (
+                        login.reset_mfa_token.clone(),
+                        login.reset_mfa_ticket.clone(),
+                    ) {
+                        submit_mfa = Some((
+                            token,
+                            login.reset_new_password.clone(),
+                            ticket,
+                            code,
+                            login.reset_mfa_method.clone(),
+                        ));
+                    }
+                }
+                let back = Rect::from_min_size(
+                    Pos2::new(x, card.bottom() - 20.0),
+                    Vec2::new(120.0, 18.0),
+                );
+                let br = ui
+                    .allocate_rect(back, Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                p.text(
+                    Pos2::new(x, card.bottom() - 18.0),
+                    Align2::LEFT_CENTER,
+                    "Cancel",
+                    egui::FontId::proportional(12.0),
+                    theme::TEXT_LINK,
+                );
+                if br.clicked() && !login.reset_link_busy {
+                    login.reset_mfa_token = None;
+                    login.reset_mfa_ticket = None;
+                    login.reset_mfa_methods.clear();
+                    login.reset_mfa_code.clear();
+                    login.reset_link_error = None;
+                }
+                return;
+            }
+
+            p.text(
+                Pos2::new(x, card.top() + 32.0),
+                Align2::LEFT_CENTER,
+                "Reset your password",
+                egui::FontId::proportional(20.0),
+                theme::TEXT_BRIGHT,
+            );
+            let intro = p.layout(
+                "Paste the link from Discord's recovery email. Aether redeems it here and sets your new password directly — no need to open Discord.".to_string(),
+                egui::FontId::proportional(13.0),
+                theme::TEXT_MUTED,
+                inner_w,
+            );
+            p.galley(Pos2::new(x, card.top() + 54.0), intro, theme::TEXT_MUTED);
+
+            label(ui, Pos2::new(x, card.top() + 124.0), "Email link or token");
+            let link_rect = Rect::from_min_size(
+                Pos2::new(x, card.top() + 142.0),
+                Vec2::new(inner_w, 40.0),
+            );
+            let link_resp = input_box(
+                ui,
+                link_rect,
+                &mut login.reset_link_input,
+                "https://discord.com/reset#token=...",
+                false,
+            );
+            if link_resp.changed() {
+                login.reset_link_error = None;
+            }
+
+            label(ui, Pos2::new(x, card.top() + 194.0), "New password");
+            let pw_rect = Rect::from_min_size(
+                Pos2::new(x, card.top() + 212.0),
+                Vec2::new(inner_w, 40.0),
+            );
+            let pw_resp = input_box(
+                ui,
+                pw_rect,
+                &mut login.reset_new_password,
+                "At least 8 characters",
+                true,
+            );
+            if pw_resp.changed() {
+                login.reset_link_error = None;
+            }
+
+            label(ui, Pos2::new(x, card.top() + 264.0), "Confirm new password");
+            let cf_rect = Rect::from_min_size(
+                Pos2::new(x, card.top() + 282.0),
+                Vec2::new(inner_w, 40.0),
+            );
+            let cf_resp = input_box(
+                ui,
+                cf_rect,
+                &mut login.reset_confirm_password,
+                "",
+                true,
+            );
+            if cf_resp.changed() {
+                login.reset_link_error = None;
+            }
+
+            if let Some(err) = login.reset_link_error.clone() {
+                let g = p.layout(
+                    err,
+                    egui::FontId::proportional(12.0),
+                    theme::RED,
+                    inner_w,
+                );
+                p.galley(Pos2::new(x, card.top() + 332.0), g, theme::RED);
+            }
+
+            let btn = Rect::from_min_size(
+                Pos2::new(x, card.bottom() - 66.0),
+                Vec2::new(inner_w, 42.0),
+            );
+            let label_text = if login.reset_link_busy {
+                "Resetting password..."
+            } else {
+                "Reset Password & Sign In"
+            };
+            if theme::button(
+                ui,
+                btn,
+                label_text,
+                if login.reset_link_busy {
+                    theme::BLURPLE_HOVER
+                } else {
+                    theme::BLURPLE
+                },
+                Color32::WHITE,
+                4.0,
+                14.5,
+            ) && !login.reset_link_busy
+            {
+                let link = login.reset_link_input.trim().to_string();
+                let pw = login.reset_new_password.clone();
+                if link.is_empty() {
+                    login.reset_link_error =
+                        Some("Paste the recovery link from the email first.".into());
+                } else if pw.len() < 8 || pw.len() > 72 {
+                    login.reset_link_error =
+                        Some("Password must be 8-72 characters.".into());
+                } else if pw != login.reset_confirm_password {
+                    login.reset_link_error = Some("Passwords do not match.".into());
+                } else {
+                    login.reset_link_error = None;
+                    submit_link = Some((link, pw));
+                }
+            }
+            let cancel = Rect::from_min_size(
+                Pos2::new(x, card.bottom() - 20.0),
+                Vec2::new(120.0, 18.0),
+            );
+            let cr = ui
+                .allocate_rect(cancel, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            p.text(
+                Pos2::new(x, card.bottom() - 18.0),
+                Align2::LEFT_CENTER,
+                "Cancel",
+                egui::FontId::proportional(12.0),
+                theme::TEXT_LINK,
+            );
+            if cr.clicked() && !login.reset_link_busy {
+                close = true;
+            }
+        });
+
+    if toggle_method {
+        let login = &mut app.store.login;
+        if login.reset_mfa_method == "totp" {
+            login.reset_mfa_method = "backup".into();
+        } else {
+            login.reset_mfa_method = "totp".into();
+        }
+        login.reset_mfa_code.clear();
+        login.reset_link_error = None;
+    }
+    if let Some((link, pw)) = submit_link {
+        app.store.login.reset_link_busy = true;
+        app.store.login.reset_link_error = None;
+        app.command(aether_net::Command::ResetWithLink {
+            link,
+            new_password: pw,
+        });
+    }
+    if let Some((token, password, ticket, code, method)) = submit_mfa {
+        app.store.login.reset_link_busy = true;
+        app.store.login.reset_link_error = None;
+        app.command(aether_net::Command::SubmitResetMfa {
+            token,
+            password,
+            ticket,
+            code,
+            method,
+        });
+    }
+    if close {
+        let login = &mut app.store.login;
+        login.reset_link_open = false;
+        login.reset_link_busy = false;
+        login.reset_link_error = None;
+        login.reset_link_input.clear();
+        login.reset_new_password.clear();
+        login.reset_confirm_password.clear();
+        login.reset_mfa_token = None;
+        login.reset_mfa_ticket = None;
+        login.reset_mfa_methods.clear();
+        login.reset_mfa_method.clear();
+        login.reset_mfa_code.clear();
+    }
 }

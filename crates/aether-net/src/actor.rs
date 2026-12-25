@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, watch};
 
 use aether_common::events::{Command, GatewayState, LoginEvent, QrEvent, ToastKind, UiEvent};
 use crate::gateway;
-use crate::rest::{LoginOutcome, RestClient};
+use crate::rest::{LoginOutcome, ResetOutcome, RestClient};
 
 enum Inner {
     StartSession(String),
@@ -108,6 +108,70 @@ fn handle_command(
                     tracing::warn!("forgot-password request failed: {e}");
                 }
                 let _ = ev.send(UiEvent::ForgotPasswordResult(result));
+            });
+        }
+
+        Command::ResetWithLink {
+            link,
+            new_password,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            let inner_tx = inner_tx.clone();
+            tokio::spawn(async move {
+                let _ = ev.send(UiEvent::Login(LoginEvent::Busy(
+                    "Resetting password.".into(),
+                )));
+                match rest.reset_password_with_link(&link, &new_password).await {
+                    Ok(ResetOutcome::LoggedIn(token)) => {
+                        finish_login(&ev, &inner_tx, token);
+                    }
+                    Ok(ResetOutcome::MfaRequired {
+                        token,
+                        ticket,
+                        methods,
+                    }) => {
+                        let _ = ev.send(UiEvent::Login(LoginEvent::Busy(String::new())));
+                        let _ = ev.send(UiEvent::ResetLinkResult(Ok(
+                            aether_common::events::ResetLinkOutcome::MfaRequired {
+                                token,
+                                ticket,
+                                methods,
+                            },
+                        )));
+                    }
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::Login(LoginEvent::Busy(String::new())));
+                        let _ = ev.send(UiEvent::ResetLinkResult(Err(e)));
+                    }
+                }
+            });
+        }
+
+        Command::SubmitResetMfa {
+            token,
+            password,
+            ticket,
+            code,
+            method,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            let inner_tx = inner_tx.clone();
+            tokio::spawn(async move {
+                let _ = ev.send(UiEvent::Login(LoginEvent::Busy(
+                    "Verifying code.".into(),
+                )));
+                match rest
+                    .submit_reset_mfa(&token, &password, &ticket, &code, &method)
+                    .await
+                {
+                    Ok(auth_token) => finish_login(&ev, &inner_tx, auth_token),
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::Login(LoginEvent::Busy(String::new())));
+                        let _ = ev.send(UiEvent::ResetLinkResult(Err(e)));
+                    }
+                }
             });
         }
 

@@ -4,7 +4,7 @@ use aether_models::{
     AuthSession, Channel, HarvestStatus, Message, Relationship, SafetyHub, User, UserProfile,
 };
 use aether_common::endpoints::{self, API_BASE};
-use aether_common::events::PollDraftAnswer;
+use aether_common::events::{ForgotPasswordMethod, PollDraftAnswer};
 pub use aether_common::events::PageAnswer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,6 +22,23 @@ pub enum LoginOutcome {
     Token(String),
     MfaRequired { ticket: String },
     Failed(String),
+}
+
+/// Result of redeeming an emailed recovery link.
+#[derive(Debug)]
+pub enum ResetOutcome {
+    LoggedIn(String),
+    MfaRequired {
+        token: String,
+        ticket: String,
+        methods: Vec<String>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResetLinkKind {
+    PasswordReset,
+    OneTimeLogin,
 }
 
 #[derive(Deserialize)]
@@ -387,11 +404,12 @@ impl RestClient {
     }
 
     /// `POST /auth/mfa/totp`.
-    /// `POST /auth/forgot` with `{login}` - requests a password-reset email
-    /// for the account matching the login (email or phone). Uses the same API
+    /// `POST /auth/forgot` with `{login}` - requests a recovery email for
+    /// the account matching the login (email or phone). Uses the same API
     /// version (v9) and browser Origin/Referer as Discord's official web login
-    /// page.
-    pub async fn forgot_password(&self, login: &str) -> Result<(), String> {
+    /// page. Discord's response `method` says whether the email carries a
+    /// standard reset link or a one-time login link (which may be additional).
+    pub async fn forgot_password(&self, login: &str) -> Result<ForgotPasswordMethod, String> {
         let rb = self
             .http
             .post("https://discord.com/api/v9/auth/forgot")
@@ -399,7 +417,172 @@ impl RestClient {
             .header("Referer", endpoints::WEB_LOGIN_URL)
             .json(&json!({ "login": login }));
         let resp = Self::send_with_retry(rb).await?;
-        error_for_status(resp).await.map(|_| ())
+        let body = error_for_status(resp).await?;
+        Ok(match body["method"].as_str() {
+            Some("one_time_login") => ForgotPasswordMethod::OneTimeLogin,
+            _ => ForgotPasswordMethod::PasswordReset,
+        })
+    }
+
+    /// Redeem an emailed recovery link and set a new password entirely inside
+    /// Aether:
+    /// - `https://discord.com/reset#token=...` → `POST /auth/reset`
+    /// - `https://discord.com/login/one-time?token=...` → `POST
+    ///   /auth/one-time-login` followed by `PATCH /users/@me` to set the
+    ///   password (Discord treats `password` as setting it for a passwordless
+    ///   account).
+    /// Raw tokens are accepted too (treated as a password-reset token).
+    pub async fn reset_password_with_link(
+        &self,
+        link: &str,
+        new_password: &str,
+    ) -> Result<ResetOutcome, String> {
+        let (kind, token) = parse_reset_link(link)?;
+        match kind {
+            ResetLinkKind::PasswordReset => self.reset_password(&token, new_password).await,
+            ResetLinkKind::OneTimeLogin => {
+                let auth_token = self.one_time_login(&token).await?;
+                let token = self
+                    .set_password_with_token(&auth_token, new_password)
+                    .await?;
+                Ok(ResetOutcome::LoggedIn(token))
+            }
+        }
+    }
+
+    /// `POST /auth/reset` with `{token, password, source}`. Returns a new
+    /// session token, or an MFA challenge (`ticket` + supported methods).
+    pub async fn reset_password(
+        &self,
+        token: &str,
+        new_password: &str,
+    ) -> Result<ResetOutcome, String> {
+        let rb = self
+            .http
+            .post(format!("{API_BASE}/auth/reset"))
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", "https://discord.com/reset")
+            .json(&json!({
+                "token": token,
+                "password": new_password,
+                "source": "/reset",
+            }));
+        let resp = Self::send_with_retry(rb).await?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format_discord_error(status, &body));
+        }
+        if let Some(tok) = body["token"].as_str().filter(|t| !t.is_empty()) {
+            return Ok(ResetOutcome::LoggedIn(tok.to_string()));
+        }
+        if body["mfa"].as_bool() == Some(true) {
+            let ticket = body["ticket"].as_str().unwrap_or("").to_string();
+            let mut methods = Vec::new();
+            for name in ["totp", "backup", "sms", "webauthn"] {
+                if body[name].as_bool() == Some(true) {
+                    methods.push(name.to_string());
+                }
+            }
+            if !methods.contains(&"totp".to_string()) && !methods.contains(&"backup".to_string()) {
+                if methods.is_empty() {
+                    methods.push("totp".into());
+                    methods.push("backup".into());
+                }
+            }
+            return Ok(ResetOutcome::MfaRequired {
+                token: token.to_string(),
+                ticket,
+                methods,
+            });
+        }
+        Err("Discord did not return an authentication token".into())
+    }
+
+    /// Finish an MFA-protected `/auth/reset` with the authenticator/backup
+    /// code entered in Aether.
+    pub async fn submit_reset_mfa(
+        &self,
+        token: &str,
+        new_password: &str,
+        ticket: &str,
+        code: &str,
+        method: &str,
+    ) -> Result<String, String> {
+        let rb = self
+            .http
+            .post(format!("{API_BASE}/auth/reset"))
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", "https://discord.com/reset")
+            .json(&json!({
+                "token": token,
+                "password": new_password,
+                "source": "/reset",
+                "ticket": ticket,
+                "code": code,
+                "method": method,
+            }));
+        let resp = Self::send_with_retry(rb).await?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format_discord_error(status, &body));
+        }
+        body["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| "Discord did not return an authentication token".into())
+    }
+
+    /// `POST /auth/one-time-login` with the ticket from an emailed one-time
+    /// login link.
+    pub async fn one_time_login(&self, ticket: &str) -> Result<String, String> {
+        let rb = self
+            .http
+            .post(format!("{API_BASE}/auth/one-time-login"))
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", endpoints::WEB_LOGIN_URL)
+            .json(&json!({ "ticket": ticket }));
+        let resp = Self::send_with_retry(rb).await?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format_discord_error(status, &body));
+        }
+        body["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .map(str::to_string)
+            .ok_or_else(|| "Discord did not return an authentication token".into())
+    }
+
+    /// Set a password immediately after a one-time login. For passwordless
+    /// accounts Discord's `PATCH /users/@me` treats `password` as setting the
+    /// initial password; if the account already has a password, Discord
+    /// requires the current password (so the standard reset link must be used).
+    async fn set_password_with_token(
+        &self,
+        auth_token: &str,
+        new_password: &str,
+    ) -> Result<String, String> {
+        let rb = self
+            .http
+            .patch(format!("{API_BASE}/users/@me"))
+            .header("Authorization", auth_token)
+            .header("Origin", endpoints::ORIGIN)
+            .json(&json!({ "password": new_password }));
+        let resp = Self::send_with_retry(rb).await?;
+        let status = resp.status();
+        let body: Value = resp.json().await.unwrap_or(Value::Null);
+        if !status.is_success() {
+            return Err(format_discord_error(status, &body));
+        }
+        Ok(body["token"]
+            .as_str()
+            .filter(|t| !t.is_empty())
+            .unwrap_or(auth_token)
+            .to_string())
     }
 
     pub async fn totp(&self, code: &str, ticket: &str) -> Result<String, String> {
@@ -1046,6 +1229,77 @@ fn parse_gif_items(body: Value) -> Result<Vec<aether_common::events::GifItem>, S
         .collect())
 }
 
+fn format_discord_error(status: reqwest::StatusCode, body: &Value) -> String {
+    let msg = body["message"]
+        .as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("HTTP {status}"));
+    let details = discord_error_details(body);
+    if details.is_empty() {
+        msg
+    } else {
+        format!("{msg} ({})", details.join("; "))
+    }
+}
+
+/// Parse an emailed recovery link (or raw token) into its token and kind.
+pub fn parse_reset_link(input: &str) -> Result<(ResetLinkKind, String), String> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return Err("Paste the link from the Discord email first".into());
+    }
+    let lower = raw.to_ascii_lowercase();
+    let kind = if lower.contains("/login/one-time") || lower.contains("login/one-time") {
+        ResetLinkKind::OneTimeLogin
+    } else if lower.contains("/reset") || lower.starts_with("http") {
+        ResetLinkKind::PasswordReset
+    } else {
+        // Raw token pasted without its URL: standard reset tokens are JWT-like
+        // (`header.payload.signature`); anything else is likely a one-time
+        // login ticket.
+        if raw.matches('.').count() >= 2 {
+            ResetLinkKind::PasswordReset
+        } else {
+            ResetLinkKind::OneTimeLogin
+        }
+    };
+    let token = if let Some(idx) = raw.find("token=") {
+        let rest = &raw[idx + "token=".len()..];
+        let end = rest
+            .find(|c: char| c == '&' || c == '#' || c.is_whitespace())
+            .unwrap_or(rest.len());
+        percent_decode(&rest[..end])
+    } else if raw.starts_with("http://") || raw.starts_with("https://") {
+        return Err("That link does not contain a recovery token".into());
+    } else {
+        raw.to_string()
+    };
+    if token.is_empty() {
+        return Err("That link does not contain a recovery token".into());
+    }
+    Ok((kind, token))
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 async fn error_for_status(resp: reqwest::Response) -> Result<Value, String> {
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
@@ -1111,6 +1365,24 @@ fn discord_error_details(body: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_reset_links_extracts_tokens_and_kind() {
+        let (k, t) = parse_reset_link("https://discord.com/reset#token=abc.def.ghi").unwrap();
+        assert_eq!(k, ResetLinkKind::PasswordReset);
+        assert_eq!(t, "abc.def.ghi");
+        let (k, t) = parse_reset_link("https://discord.com/login/one-time?token=tok%2Ben").unwrap();
+        assert_eq!(k, ResetLinkKind::OneTimeLogin);
+        assert_eq!(t, "tok+en");
+        let (k, t) = parse_reset_link("discord://login/one-time?token=xyz").unwrap();
+        assert_eq!(k, ResetLinkKind::OneTimeLogin);
+        assert_eq!(t, "xyz");
+        let (k, t) = parse_reset_link("eyJpZCI6MSwiZW1haWwiOiJhQGIuYyJ9.sig.sig2").unwrap();
+        assert_eq!(k, ResetLinkKind::PasswordReset);
+        assert_eq!(t, "eyJpZCI6MSwiZW1haWwiOiJhQGIuYyJ9.sig.sig2");
+        assert!(parse_reset_link("").is_err());
+        assert!(parse_reset_link("https://discord.com/login").is_err());
+    }
 
     #[test]
     fn parse_gif_items_reads_title_and_normalizes_urls() {

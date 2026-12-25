@@ -30,7 +30,9 @@ login page (it is preinstalled on Windows 11 and most Windows 10 systems).
 - **Discord-style shell**: frameless title bar, guild rail, channel/DM sidebar,
   virtualized message feed, member list, DM profile panel and floating account
   panel.
-- **Login options**: email/password, 2FA code, passkey, QR remote-auth, and
+- **Login options**: email/password, 2FA code, passkey, QR remote-auth,
+  in-app password recovery (redeem Discord's emailed reset or one-time login
+  link inside Aether and set a new password without opening Discord), and
   sign-in through Discord's own login page (for CAPTCHA).
 - **Messaging**: replies, mentions, threads, pinned messages, message search,
   reactions, spoiler reveals, markdown, message delete flow, group DMs, and

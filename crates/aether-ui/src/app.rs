@@ -2713,16 +2713,51 @@ impl AetherApp {
             UiEvent::ForgotPasswordResult(result) => {
                 self.store.login.resetting = false;
                 match result {
-                    Ok(()) => {
+                    Ok(aether_net::events::ForgotPasswordMethod::OneTimeLogin) => {
                         self.store.login.reset_ok = true;
                         self.store.login.reset_message = Some(
-                            "Password reset email sent. Check your inbox for the reset link."
+                            "Recovery email sent. Check your inbox and open the link in Aether to sign in and set a new password."
+                                .into(),
+                        );
+                    }
+                    Ok(aether_net::events::ForgotPasswordMethod::PasswordReset) => {
+                        self.store.login.reset_ok = true;
+                        self.store.login.reset_message = Some(
+                            "Password reset email sent. Check your inbox and open the link in Aether to set a new password."
                                 .into(),
                         );
                     }
                     Err(e) => {
                         self.store.login.reset_ok = false;
                         self.store.login.reset_message = Some(e);
+                    }
+                }
+            }
+            UiEvent::ResetLinkResult(result) => {
+                self.store.login.reset_link_busy = false;
+                match result {
+                    Ok(aether_net::events::ResetLinkOutcome::LoggedIn) => {}
+                    Ok(aether_net::events::ResetLinkOutcome::MfaRequired {
+                        token,
+                        ticket,
+                        methods,
+                    }) => {
+                        self.store.login.reset_mfa_token = Some(token);
+                        self.store.login.reset_mfa_ticket = Some(ticket);
+                        self.store.login.reset_mfa_methods = methods.clone();
+                        self.store.login.reset_mfa_method =
+                            if methods.iter().any(|m| m == "totp") {
+                                "totp".into()
+                            } else if methods.iter().any(|m| m == "backup") {
+                                "backup".into()
+                            } else {
+                                methods.first().cloned().unwrap_or_default()
+                            };
+                        self.store.login.reset_mfa_code.clear();
+                        self.store.login.reset_link_error = None;
+                    }
+                    Err(e) => {
+                        self.store.login.reset_link_error = Some(e);
                     }
                 }
             }

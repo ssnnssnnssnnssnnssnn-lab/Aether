@@ -160,7 +160,10 @@ pub enum UiEvent {
     },
     /// Result of `POST /auth/forgot` from the login screen's
     /// "Forgot your password?" link.
-    ForgotPasswordResult(Result<(), String>),
+    ForgotPasswordResult(Result<ForgotPasswordMethod, String>),
+    /// Result of redeeming an emailed password-reset / one-time-login link
+    /// inside Aether (`ResetWithLink` / `ResetMfa`).
+    ResetLinkResult(Result<ResetLinkOutcome, String>),
     /// Result of `PUT /channels/{cid}/polls/{mid}/answers/@me`.
     PollVoteResult {
         channel_id: u64,
@@ -211,6 +214,28 @@ pub enum UiEvent {
     /// refreshed harvest status JSON on success.
     DataHarvestUpdated {
         result: Result<aether_models::HarvestStatus, String>,
+    },
+}
+
+/// Which recovery email Discord sent from `POST /auth/forgot` (official enum
+/// `511815::D`: `one_time_login` / `password_reset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgotPasswordMethod {
+    OneTimeLogin,
+    PasswordReset,
+}
+
+/// Result of redeeming an emailed recovery link inside Aether.
+#[derive(Clone, Debug)]
+pub enum ResetLinkOutcome {
+    /// Password reset completed and the session token was handed to the net
+    /// actor (UI receives `LoginEvent::Success`).
+    LoggedIn,
+    /// The account requires a second-factor code to finish `/auth/reset`.
+    MfaRequired {
+        token: String,
+        ticket: String,
+        methods: Vec<String>,
     },
 }
 
@@ -325,8 +350,21 @@ pub struct PollDraftAnswer {
 #[derive(Clone, Debug)]
 pub enum Command {
     LoginEmail { login: String, password: String },
-    /// Request a password-reset email (`POST /auth/forgot` with `{login}`).
+    /// Request a recovery email (`POST /auth/forgot` with `{login}`).
     ForgotPassword { login: String },
+    /// Redeem an emailed Discord recovery link (password-reset token in
+    /// `/reset#token=...` or one-time-login token in
+    /// `/login/one-time?token=...`) and set a new password inside Aether.
+    ResetWithLink { link: String, new_password: String },
+    /// Finish an MFA-protected `/auth/reset` request with the authenticator
+    /// code entered in Aether.
+    SubmitResetMfa {
+        token: String,
+        password: String,
+        ticket: String,
+        code: String,
+        method: String,
+    },
     LoginTotp { code: String, ticket: String },
     QrBegin,
     QrCancel,
