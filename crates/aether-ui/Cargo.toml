@@ -20,3 +20,4 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 qrcode = { workspace = true }
 tracing = { workspace = true }
+unicode-segmentation = { workspace = true }

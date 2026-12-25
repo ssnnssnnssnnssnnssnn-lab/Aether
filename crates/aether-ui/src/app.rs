@@ -2376,12 +2376,28 @@ impl AetherApp {
                     },
                 );
             }
+            UiEvent::UserUpdate {
+                user,
+                styles_present,
+            } => {
+                self.store.update_user_everywhere(&user, styles_present);
+            }
             UiEvent::ProfileLoaded { user_id, profile } => {
                 // `None` records an attempted fetch so we don't retry every
                 // frame; the UI then falls back to locally known user data.
-                self.store
-                    .profiles
-                    .insert(user_id, profile.unwrap_or_default());
+                if let Some(profile) = profile {
+                    if let Some(user) = profile.user.clone() {
+                        self.store.update_user_everywhere(&user, false);
+                    }
+                    let styles = profile.display_name_styles();
+                    self.store.profiles.insert(user_id, profile);
+                    // The profile endpoint is authoritative for display-name
+                    // styles: propagate it to the DM list/sidebar, member list
+                    // and cached message authors too.
+                    self.store.apply_user_styles(user_id, styles);
+                } else {
+                    self.store.profiles.insert(user_id, Default::default());
+                }
             }
             UiEvent::RelationshipsLoaded { relationships } => {
                 self.store.relationships.clear();

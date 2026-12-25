@@ -521,6 +521,21 @@ async fn dispatch(t: &str, d: &Value, ev: &flume::Sender<UiEvent>, state: &mut S
             }
         }
         "PRESENCE_UPDATE" => emit_presence(d, ev),
+        "USER_UPDATE" => match serde_json::from_value::<User>(d.clone()) {
+            Ok(user) => {
+                let styles_present = d
+                    .as_object()
+                    .is_some_and(|o| o.contains_key("display_name_styles"));
+                if user.id != 0 {
+                    state.users.insert(user.id, user.clone());
+                }
+                let _ = ev.send(UiEvent::UserUpdate {
+                    user,
+                    styles_present,
+                });
+            }
+            Err(e) => tracing::warn!("USER_UPDATE payload skipped: {e}"),
+        },
         "CALL_CREATE" | "CALL_UPDATE" => {
             if let Some(channel_id) = json_u64(&d["channel_id"]) {
                 let ringing: Vec<u64> = d["ringing"]
@@ -1074,6 +1089,50 @@ mod tests {
                 emoji
             } if emoji.key() == "👍"
         )));
+    }
+
+    #[tokio::test]
+    async fn user_update_emits_styles_and_tracks_explicit_clear() {
+        let (tx, rx) = flume::unbounded();
+        let mut state = SessionState::default();
+        dispatch(
+            "USER_UPDATE",
+            &json!({
+                "id": "7",
+                "username": "steep",
+                "display_name_styles": {
+                    "font_id": 8,
+                    "effect_id": 7,
+                    "colors": [6710886, 9765629, 6710886, 9765629, 6710886]
+                }
+            }),
+            &tx,
+            &mut state,
+        )
+        .await;
+        dispatch(
+            "USER_UPDATE",
+            &json!({"id": "7", "username": "steep", "display_name_styles": null}),
+            &tx,
+            &mut state,
+        )
+        .await;
+        let evs: Vec<UiEvent> = rx.try_iter().collect();
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            UiEvent::UserUpdate { user, styles_present: true }
+                if user.id == 7
+                    && user
+                        .display_name_styles
+                        .as_ref()
+                        .is_some_and(|s| s.effect_id() == 7 && s.colors.len() == 5)
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            UiEvent::UserUpdate { user, styles_present: true }
+                if user.id == 7 && user.display_name_styles.is_none()
+        )));
+        assert!(state.users.contains_key(&7));
     }
 
     #[tokio::test]

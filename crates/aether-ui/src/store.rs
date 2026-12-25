@@ -635,6 +635,169 @@ impl Store {
         None
     }
 
+    /// Merge a fresh user object into every cached copy (profile panel, DM
+    /// list recipients, guild members, message authors, relationships) so
+    /// gateway `USER_UPDATE` / profile fetch changes refresh every view.
+    pub fn update_user_everywhere(&mut self, incoming: &User, styles_present: bool) {
+        let uid = incoming.id;
+        if uid == 0 {
+            return;
+        }
+        let merge = |u: &mut User| {
+            if u.id != uid {
+                return;
+            }
+            if !incoming.username.is_empty() {
+                u.username = incoming.username.clone();
+                u.global_name = incoming.global_name.clone();
+                u.discriminator = incoming.discriminator.clone();
+                u.avatar = incoming.avatar.clone();
+                u.bot = incoming.bot;
+            }
+            if incoming.avatar_decoration_data.is_some() {
+                u.avatar_decoration_data = incoming.avatar_decoration_data.clone();
+            }
+            if styles_present {
+                u.display_name_styles = incoming.display_name_styles.clone();
+            }
+            if incoming.banner.is_some() {
+                u.banner = incoming.banner.clone();
+            }
+            if incoming.accent_color.is_some() {
+                u.accent_color = incoming.accent_color;
+            }
+            if incoming.bio.is_some() {
+                u.bio = incoming.bio.clone();
+            }
+            if incoming.pronouns.is_some() {
+                u.pronouns = incoming.pronouns.clone();
+            }
+            if incoming.premium_type.is_some() {
+                u.premium_type = incoming.premium_type;
+            }
+        };
+        if let Some(me) = self.me.as_mut() {
+            merge(me);
+        }
+        if let Some(p) = self.profiles.get_mut(&uid) {
+            if let Some(u) = p.user.as_mut() {
+                merge(u);
+            }
+            if let Some(d) = p.user_profile.as_mut() {
+                if styles_present {
+                    d.display_name_styles = incoming.display_name_styles.clone();
+                }
+                if incoming.bio.is_some() {
+                    d.bio = incoming.bio.clone();
+                }
+                if incoming.pronouns.is_some() {
+                    d.pronouns = incoming.pronouns.clone();
+                }
+                if incoming.accent_color.is_some() {
+                    d.accent_color = incoming.accent_color;
+                }
+            }
+            if styles_present {
+                p.display_name_styles = incoming.display_name_styles.clone();
+            }
+            if incoming.bio.is_some() {
+                p.bio = incoming.bio.clone();
+            }
+            if incoming.pronouns.is_some() {
+                p.pronouns = incoming.pronouns.clone();
+            }
+            if incoming.accent_color.is_some() {
+                p.accent_color = incoming.accent_color;
+            }
+        }
+        for members in self.members.values_mut() {
+            for m in members {
+                if let Some(u) = m.user.as_mut() {
+                    merge(u);
+                }
+            }
+        }
+        for rel in self.relationships.values_mut() {
+            if let Some(u) = rel.user.as_mut() {
+                merge(u);
+            }
+        }
+        for ch in self.channels.values_mut() {
+            for u in &mut ch.recipients {
+                merge(u);
+            }
+        }
+        for list in self.messages.values_mut() {
+            for m in list {
+                merge(&mut m.author);
+                for u in &mut m.mentions {
+                    merge(u);
+                }
+                if let Some(r) = m.referenced_message.as_mut() {
+                    merge(&mut r.author);
+                }
+            }
+        }
+    }
+
+    /// Authoritatively replace a user's display-name style across every
+    /// cached snapshot. Used after `/users/{id}/profile` returns the real
+    /// (richer) style so stale gateway/READY copies don't override it.
+    pub fn apply_user_styles(
+        &mut self,
+        user_id: u64,
+        styles: Option<aether_models::DisplayNameStyles>,
+    ) {
+        if user_id == 0 {
+            return;
+        }
+        let apply = |u: &mut User| {
+            if u.id == user_id {
+                u.display_name_styles = styles.clone();
+            }
+        };
+        if let Some(me) = self.me.as_mut() {
+            apply(me);
+        }
+        if let Some(p) = self.profiles.get_mut(&user_id) {
+            if let Some(u) = p.user.as_mut() {
+                apply(u);
+            }
+            if let Some(d) = p.user_profile.as_mut() {
+                d.display_name_styles = styles.clone();
+            }
+            p.display_name_styles = styles.clone();
+        }
+        for members in self.members.values_mut() {
+            for m in members {
+                if let Some(u) = m.user.as_mut() {
+                    apply(u);
+                }
+            }
+        }
+        for rel in self.relationships.values_mut() {
+            if let Some(u) = rel.user.as_mut() {
+                apply(u);
+            }
+        }
+        for ch in self.channels.values_mut() {
+            for u in &mut ch.recipients {
+                apply(u);
+            }
+        }
+        for list in self.messages.values_mut() {
+            for m in list {
+                apply(&mut m.author);
+                for u in &mut m.mentions {
+                    apply(u);
+                }
+                if let Some(r) = m.referenced_message.as_mut() {
+                    apply(&mut r.author);
+                }
+            }
+        }
+    }
+
     /// Primary rich activity (custom status excluded), in Discord's order.
     pub fn primary_activity(&self, user_id: u64) -> Option<&Activity> {
         self.presences
@@ -1449,6 +1612,80 @@ mod tests {
         });
         assert_eq!(s.find_user(8).map(|u| u.username), Some("bob".to_string()));
         assert!(s.find_user(9).is_none());
+    }
+
+    #[test]
+    fn profile_and_user_updates_refresh_cached_display_name_styles() {
+        use aether_models::{DisplayNameStyles, UserProfile};
+        let stale = DisplayNameStyles {
+            font_id: Some(8),
+            effect_id: Some(8),
+            colors: vec![0, 0x4b0080, 0x9500ff, 0x4b0080],
+        };
+        let fresh = DisplayNameStyles {
+            font_id: Some(8),
+            effect_id: Some(7),
+            colors: vec![0x666666, 0x9502fd, 0x666666, 0x9502fd, 0x666666],
+        };
+        let mut s = Store::default();
+        let alice = User {
+            id: 7,
+            username: "alice".into(),
+            display_name_styles: Some(stale.clone()),
+            ..Default::default()
+        };
+        s.channels.insert(
+            70,
+            Channel {
+                id: 70,
+                kind: 1,
+                recipients: vec![alice.clone()],
+                ..Default::default()
+            },
+        );
+        s.messages.insert(
+            70,
+            vec![Message {
+                id: 1,
+                channel_id: 70,
+                author: alice.clone(),
+                ..Default::default()
+            }],
+        );
+        s.profiles.insert(
+            7,
+            UserProfile {
+                user: Some(alice.clone()),
+                display_name_styles: Some(fresh.clone()),
+                ..Default::default()
+            },
+        );
+        s.apply_user_styles(7, Some(fresh.clone()));
+        assert_eq!(
+            s.channels[&70].recipients[0].display_name_styles,
+            Some(fresh.clone())
+        );
+        assert_eq!(s.messages[&70][0].author.display_name_styles, Some(fresh.clone()));
+        assert_eq!(
+            s.profiles[&7].user.as_ref().unwrap().display_name_styles,
+            Some(fresh.clone())
+        );
+        // Gateway USER_UPDATE carries a full user record and clears styles when
+        // the field is explicitly null.
+        let updated = User {
+            id: 7,
+            username: "alice".into(),
+            global_name: Some("Alice".into()),
+            display_name_styles: None,
+            ..Default::default()
+        };
+        s.update_user_everywhere(&updated, true);
+        assert_eq!(s.channels[&70].recipients[0].display_name_styles, None);
+        assert_eq!(s.messages[&70][0].author.display_name_styles, None);
+        assert_eq!(
+            s.channels[&70].recipients[0].global_name.as_deref(),
+            Some("Alice")
+        );
     }
 
     #[test]

@@ -11,16 +11,25 @@
 //!   HEXAGON=Pricedown, DEFAULT=gg sans.
 //! - Effect enum (`508425`): SOLID=1, GRADIENT=2, NEON=3, TOON=4, POP=5,
 //!   GLOW=6, PRISM=7, GUMMY=8 and shade derivation `501803::f` / CSS `908907`.
+//! - Module `16371`: contrast adjustment `998304::lZ` against
+//!   `BACKGROUND_BASE_LOW` (TOON uses `#333`), default palettes `750656` /
+//!   `430571`, and stop formulas: GRADIENT/GLOW `10..90%` over the whole span
+//!   (`to bottom right`), PRISM `n+1` stops at `100*t/n%` with the first color
+//!   repeated at the end, repeated horizontally with cycle
+//!   `max(nameLength ch, 38px)` and animated 0 -> -cycle over 2s linear.
+//!   The reference PRISM name (`discordnamestyle.png`) is reproduced with
+//!   `[#666666, #9502fd, #666666, #9502fd, #666666]` in 8Bit.
 
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Align, Align2, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Painter,
-    Pos2, Rect, TextFormat, Vec2,
+    self, Align, Align2, Color32, ColorImage, Context, FontData, FontDefinitions, FontFamily, FontId,
+    Painter, Pos2, Rect, TextFormat, TextureHandle, Vec2,
 };
-use eframe::epaint::text::{LayoutJob, LayoutSection, TextWrapping};
+use eframe::epaint::text::{Galley, LayoutJob, LayoutSection, TextWrapping};
 
 use aether_models::DisplayNameStyles;
+use unicode_segmentation::UnicodeSegmentation;
 
 /// All 48 font files declared by the official client (`@font-face` in
 /// CSS module 952007), converted from WOFF2 to TTF and bundled into Aether.
@@ -246,34 +255,61 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
-fn gradient_sample(colors: &[Color32], t: f32, fallback: Color32) -> Color32 {
-    if colors.is_empty() {
-        return fallback;
-    }
-    if colors.len() == 1 {
-        return colors[0];
-    }
-    let t = t.clamp(0.0, 1.0);
-    // Official CSS: stops span 10%..90%, first to last.
-    let pos = 0.1 + 0.8 * t;
-    let scaled = ((pos - 0.1) / 0.8).clamp(0.0, 1.0) * (colors.len() - 1) as f32;
-    let i = scaled.floor() as usize;
-    let frac = scaled - i as f32;
-    if i >= colors.len() - 1 {
-        colors[colors.len() - 1]
+const EFFECT_SOLID: u32 = 1;
+const EFFECT_GRADIENT: u32 = 2;
+const EFFECT_NEON: u32 = 3;
+const EFFECT_TOON: u32 = 4;
+const EFFECT_POP: u32 = 5;
+const EFFECT_GLOW: u32 = 6;
+const EFFECT_PRISM: u32 = 7;
+const EFFECT_GUMMY: u32 = 8;
+
+/// Official `16371` uses `--background-base-low` for contrast adjustments
+/// (all theme-dark family tokens are very dark, so the reference colors pass
+/// unchanged). Aether's dark base-low corresponds to `theme::GUILD_BG`.
+const CONTRAST_BG: Color32 = crate::theme::GUILD_BG;
+/// Official `16371`: TOON always checks contrast against `#333333` instead of
+/// the page background.
+const TOON_CONTRAST_BG: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
+
+fn js_round(x: f64) -> f64 {
+    // JavaScript Math.round (half up), unlike Rust's round (half away from 0).
+    (x + 0.5).floor()
+}
+
+fn srgb_channel_to_linear(c: u8) -> f64 {
+    let v = c as f64 / 255.0;
+    if v <= 0.03928 {
+        v / 12.92
     } else {
-        mix(colors[i], colors[i + 1], frac)
+        ((v + 0.055) / 1.055).powf(2.4)
     }
 }
 
-fn rgb_to_hsl(c: Color32) -> (f32, f32, f32) {
-    let r = c.r() as f32 / 255.0;
-    let g = c.g() as f32 / 255.0;
-    let b = c.b() as f32 / 255.0;
+/// tinycolor2 `luminance()`.
+fn luminance(c: Color32) -> f64 {
+    0.2126 * srgb_channel_to_linear(c.r())
+        + 0.7152 * srgb_channel_to_linear(c.g())
+        + 0.0722 * srgb_channel_to_linear(c.b())
+}
+
+/// tinycolor2 `contrast(a, b)`.
+fn contrast_ratio(a: Color32, b: Color32) -> f64 {
+    let la = luminance(a);
+    let lb = luminance(b);
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// tinycolor2 HSL conversion: hue in degrees [0, 360), saturation/lightness
+/// in [0, 1]. Matches module `998304::o`.
+fn rgb_to_hsl(c: Color32) -> (f64, f64, f64) {
+    let r = c.r() as f64 / 255.0;
+    let g = c.g() as f64 / 255.0;
+    let b = c.b() as f64 / 255.0;
     let max = r.max(g).max(b);
     let min = r.min(g).min(b);
     let l = (max + min) / 2.0;
-    if (max - min).abs() < f32::EPSILON {
+    if (max - min).abs() < f64::EPSILON {
         return (0.0, 0.0, l);
     }
     let d = max - min;
@@ -282,17 +318,17 @@ fn rgb_to_hsl(c: Color32) -> (f32, f32, f32) {
     } else {
         d / (max + min)
     };
-    let h = if (max - r).abs() < f32::EPSILON {
+    let hue = if (max - r).abs() < f64::EPSILON {
         ((g - b) / d + if g < b { 6.0 } else { 0.0 }) / 6.0
-    } else if (max - g).abs() < f32::EPSILON {
+    } else if (max - g).abs() < f64::EPSILON {
         ((b - r) / d + 2.0) / 6.0
     } else {
         ((r - g) / d + 4.0) / 6.0
     };
-    (h, s, l)
+    (hue * 360.0, s, l)
 }
 
-fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
+fn hue_to_rgb(p: f64, q: f64, mut t: f64) -> f64 {
     if t < 0.0 {
         t += 1.0;
     }
@@ -310,8 +346,10 @@ fn hue_to_rgb(p: f32, q: f32, mut t: f32) -> f32 {
     }
 }
 
-fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
-    let (r, g, b) = if s.abs() < f32::EPSILON {
+/// tinycolor2 `hslToRgb` + `Math.round(255 * x)` (module `998304::d`).
+fn hsl_to_rgb(h: f64, s: f64, l: f64) -> Color32 {
+    let h = h / 360.0;
+    let (r, g, b) = if s == 0.0 {
         (l, l, l)
     } else {
         let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
@@ -322,18 +360,66 @@ fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
             hue_to_rgb(p, q, h - 1.0 / 3.0),
         )
     };
-    Color32::from_rgb(
-        (r * 255.0).round().clamp(0.0, 255.0) as u8,
-        (g * 255.0).round().clamp(0.0, 255.0) as u8,
-        (b * 255.0).round().clamp(0.0, 255.0) as u8,
-    )
+    let u = |v: f64| js_round(v * 255.0).clamp(0.0, 255.0) as u8;
+    Color32::from_rgb(u(r), u(g), u(b))
 }
 
-/// Official `501803::f` shade derivation for SOLID/NEON/TOON/POP/GUMMY.
+/// Official `998304::lZ` contrast adjustment used by module `16371` before
+/// any display-name effect is painted. Each iteration re-reads HSL from the
+/// rounded RGB color and increments/decrements lightness by 0.05, exactly like
+/// tinycolor2 `get("hsl.l")` / `set("hsl.l", ...)`.
+fn lz_adjust(
+    foreground: Color32,
+    background: Color32,
+    ratio: f64,
+    saturation_factor: f64,
+) -> Color32 {
+    let mut fg = foreground;
+    let mut bg = background;
+    if saturation_factor < 1.0 {
+        let (h, s, l) = rgb_to_hsl(fg);
+        fg = hsl_to_rgb(h, s * saturation_factor, l);
+        let (h, s, l) = rgb_to_hsl(bg);
+        bg = hsl_to_rgb(h, s * saturation_factor, l);
+    }
+    let dark_bg = luminance(bg) <= 0.5;
+    let mut contrast = contrast_ratio(fg, bg);
+    for _ in 0..10 {
+        if contrast >= ratio {
+            break;
+        }
+        let (h, s, l) = rgb_to_hsl(fg);
+        if dark_bg {
+            if l < 0.95 {
+                fg = hsl_to_rgb(h, s, l + 0.05);
+            } else {
+                break;
+            }
+        } else if l > 0.05 {
+            fg = hsl_to_rgb(h, s, l - 0.05);
+        } else {
+            break;
+        }
+        contrast = contrast_ratio(fg, bg);
+    }
+    fg
+}
+
+/// Official `898985::_` minContrastRatio map.
+fn min_contrast_ratio(effect_id: u32) -> f64 {
+    match effect_id {
+        EFFECT_GRADIENT | EFFECT_GLOW | EFFECT_PRISM => 2.5,
+        EFFECT_NEON | EFFECT_TOON | EFFECT_POP | EFFECT_GUMMY => 3.0,
+        _ => 3.0,
+    }
+}
+
+/// Official `501803::f` (`$0`) shade derivation.
 struct Shades {
     main: Color32,
     light1: Color32,
     light2: Color32,
+    #[allow(dead_code)]
     dark1: Color32,
     dark2: Color32,
     toon_stroke: Color32,
@@ -342,32 +428,49 @@ struct Shades {
 
 fn shades(main: Color32) -> Shades {
     let (h, s, l) = rgb_to_hsl(main);
+    let light1 = hsl_to_rgb(h, s, (1.2 * l).min(1.0));
+    let light2 = hsl_to_rgb(h, s, (1.6 * l).min(1.0));
+    let dark1 = hsl_to_rgb(h, s, (0.6 * l).max(0.0));
+    let dark2 = hsl_to_rgb(h, s, (0.2 * l).max(0.0));
+    let toon_stroke = hsl_to_rgb(h, s, (0.4 * l).max(0.12));
+    // tinycolor `.set("hsl.s", ...).set("hsl.l", ...)` rounds to RGB between
+    // the two property writes, so recompute HSL before setting lightness.
+    let neon_sat = hsl_to_rgb(h, (1.2 * s).min(1.0), l);
+    let (nh, ns, _) = rgb_to_hsl(neon_sat);
+    let neon_stroke = hsl_to_rgb(nh, ns, (l + 0.1).min(0.6));
     Shades {
         main,
-        light1: hsl_to_rgb(h, s, (l * 1.2).min(1.0)),
-        light2: hsl_to_rgb(h, s, (l * 1.6).min(1.0)),
-        dark1: hsl_to_rgb(h, s, (l * 0.6).max(0.0)),
-        dark2: hsl_to_rgb(h, s, (l * 0.2).max(0.0)),
-        toon_stroke: hsl_to_rgb(h, s, (l * 0.4).max(0.12)),
-        neon_stroke: hsl_to_rgb(h, (s * 1.2).min(1.0), (l + 0.1).min(0.6)),
+        light1,
+        light2,
+        dark1,
+        dark2,
+        toon_stroke,
+        neon_stroke,
     }
 }
 
-/// Default palettes from module `750656` / `430571` when colors are omitted.
+/// Official palettes/defaults from modules `750656` / `430571` when the
+/// payload contains no custom colors.
 fn default_colors(effect_id: u32, default_color: Color32) -> Vec<Color32> {
     match effect_id {
-        2 | 6 => vec![hex(2797222), hex(16_762_000)], // GRADIENT / GLOW
-        3 => vec![hex(6888941)],                       // NEON
-        4 => vec![hex(0xf42098)],                      // TOON
-        5 => vec![hex(1036166)],                       // POP
-        7 => vec![
+        // Wf[0]
+        EFFECT_GRADIENT | EFFECT_GLOW => vec![hex(2797222), hex(16_762_000)],
+        // NEON
+        EFFECT_NEON => vec![hex(6_888_941)],
+        // TOON
+        EFFECT_TOON => vec![hex(0xf42098)],
+        // POP
+        EFFECT_POP => vec![hex(1_036_166)],
+        // NU[0]
+        EFFECT_PRISM => vec![
             hex(0xfe9242),
-            hex(3534206),
+            hex(3_534_206),
             hex(0xffe047),
             hex(0xff4cd2),
-            hex(5793266),
+            hex(5_793_266),
         ],
-        8 => vec![
+        // lU[0]
+        EFFECT_GUMMY => vec![
             hex(0xe9a9d5),
             hex(0xa9ddf0),
             hex(0xb9a7ee),
@@ -375,6 +478,76 @@ fn default_colors(effect_id: u32, default_color: Color32) -> Vec<Color32> {
         ],
         _ => vec![default_color],
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct GradientStop {
+    color: Color32,
+    pos: f32,
+}
+
+/// Official GRADIENT/GLOW stops (`16371` function `H`): one stop per color at
+/// `10 + 80 * i / (n - 1)%`; a single color is duplicated (CSS defaults 0/100).
+fn gradient_stops(colors: &[Color32]) -> Vec<GradientStop> {
+    match colors.len() {
+        0 => Vec::new(),
+        1 => vec![
+            GradientStop { color: colors[0], pos: 0.0 },
+            GradientStop { color: colors[0], pos: 1.0 },
+        ],
+        n => colors
+            .iter()
+            .enumerate()
+            .map(|(i, color)| GradientStop {
+                color: *color,
+                pos: 0.1 + 0.8 * i as f32 / (n - 1) as f32,
+            })
+            .collect(),
+    }
+}
+
+/// Official PRISM stops (`16371`): `n + 1` stops at `100 * t / n %` with
+/// `colors[t % n]`; the last stop repeats the first color, making the tile
+/// seamless when repeated horizontally (`background-repeat: repeat`).
+fn prism_stops(colors: &[Color32]) -> Vec<GradientStop> {
+    let n = colors.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    (0..=n)
+        .map(|t| {
+            // JS `${(100 * t / n).toFixed(3)}%`
+            let pct = js_round(100.0 * t as f64 / n as f64 * 1000.0) / 1000.0;
+            GradientStop {
+                color: colors[t % n],
+                pos: (pct / 100.0) as f32,
+            }
+        })
+        .collect()
+}
+
+fn sample_stops(stops: &[GradientStop], t: f32, fallback: Color32) -> Color32 {
+    let Some(first) = stops.first() else {
+        return fallback;
+    };
+    let last = stops.last().expect("non-empty");
+    if t <= first.pos {
+        return first.color;
+    }
+    if t >= last.pos {
+        return last.color;
+    }
+    for pair in stops.windows(2) {
+        let (a, b) = (&pair[0], &pair[1]);
+        if t >= a.pos && t <= b.pos {
+            let span = b.pos - a.pos;
+            if span <= f32::EPSILON {
+                return b.color;
+            }
+            return mix(a.color, b.color, (t - a.pos) / span);
+        }
+    }
+    last.color
 }
 
 fn ring(radius: f32) -> [Vec2; 8] {
@@ -397,13 +570,14 @@ fn build_job(
     size: f32,
     spacing: f32,
     max_width: Option<f32>,
-    color_at: &dyn Fn(usize, usize, char) -> Color32,
+    colors: Option<&[Color32]>,
 ) -> LayoutJob {
-    let total = name.chars().count().max(1);
     let mut sections = Vec::new();
     for (idx, (byte, ch)) in name.char_indices().enumerate() {
         let end = byte + ch.len_utf8();
-        let color = color_at(idx, total, ch);
+        let color = colors
+            .and_then(|c| c.get(idx).copied())
+            .unwrap_or(Color32::PLACEHOLDER);
         sections.push(LayoutSection {
             leading_space: 0.0,
             byte_range: byte..end,
@@ -443,6 +617,202 @@ fn galley_rect(pos: Pos2, align: Align2, size: Vec2) -> Rect {
     Rect::from_min_size(Pos2::new(x, y), size)
 }
 
+fn snap_to_pixel(p: &Painter, pos: Pos2) -> Pos2 {
+    let ppp = p.ctx().pixels_per_point();
+    Pos2::new((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp)
+}
+
+struct CachedNameTexture {
+    handle: TextureHandle,
+}
+
+thread_local! {
+    static NAME_TEXTURES: std::cell::RefCell<std::collections::HashMap<u64, CachedNameTexture>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+#[allow(clippy::too_many_arguments)]
+fn texture_key(
+    p: &Painter,
+    name: &str,
+    font_id: u32,
+    size: f32,
+    max_width: Option<f32>,
+    effect: u32,
+    colors: &[Color32],
+    layer: &str,
+    glyph_shift: Vec2,
+    extra_bottom: f32,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mgr = p.ctx().tex_manager();
+    (Arc::as_ptr(&mgr) as usize).hash(&mut h);
+    name.hash(&mut h);
+    font_id.hash(&mut h);
+    size.to_bits().hash(&mut h);
+    p.ctx().pixels_per_point().to_bits().hash(&mut h);
+    max_width.map(f32::to_bits).hash(&mut h);
+    effect.hash(&mut h);
+    colors.len().hash(&mut h);
+    for c in colors {
+        c.r().hash(&mut h);
+        c.g().hash(&mut h);
+        c.b().hash(&mut h);
+        c.a().hash(&mut h);
+    }
+    layer.hash(&mut h);
+    glyph_shift.x.to_bits().hash(&mut h);
+    glyph_shift.y.to_bits().hash(&mut h);
+    extra_bottom.to_bits().hash(&mut h);
+    h.finish()
+}
+
+/// Rasterize the laid-out glyph coverage into a CPU texture whose pixels are
+/// sampled from `sampler` at each physical pixel center. This reproduces CSS
+/// `background-clip: text` gradients (including smooth diagonal/repeating
+/// stops and the official animated PRISM phase) without relying on egui's
+/// per-section flat text colors. The sketch's font atlas only provides glyph
+/// coverage; the resulting RGBA image is uploaded once (or updated per frame
+/// for animated PRISM) and painted as an ordinary egui image.
+#[allow(clippy::too_many_arguments)]
+fn paint_sampled_text(
+    p: &Painter,
+    galley: &Galley,
+    rect: &Rect,
+    key: u64,
+    animated: bool,
+    glyph_shift: Vec2,
+    extra_bottom: f32,
+    sampler: &dyn Fn(Pos2) -> Color32,
+) {
+    if galley.rows.is_empty() {
+        return;
+    }
+    let ppp = p.ctx().pixels_per_point();
+    let origin = snap_to_pixel(p, rect.min);
+    let size = galley.size();
+    let img_w = (size.x * ppp).ceil().max(1.0) as usize;
+    let img_h = ((size.y + extra_bottom) * ppp).ceil().max(1.0) as usize;
+    if img_w == 0 || img_h == 0 {
+        return;
+    }
+    let mut pixels = vec![Color32::TRANSPARENT; img_w * img_h];
+
+    // Glyph coverage lives in epaint's font atlas. Hold the atlas lock only
+    // while copying coverage; sampler callbacks never touch the fonts.
+    let atlas = p.ctx().fonts(|f| f.texture_atlas());
+    let atlas = atlas.lock();
+    let atlas_img = atlas.image();
+    let [aw, ah] = atlas_img.size;
+    for row in &galley.rows {
+        let row_mesh = &row.visuals.mesh;
+        for quad in row_mesh.vertices.chunks_exact(4) {
+            let v0 = quad[0];
+            let v1 = quad[1];
+            let v2 = quad[2];
+            let ux0 = v0.uv.x.round() as i32;
+            let uy0 = v0.uv.y.round() as i32;
+            let ux1 = v1.uv.x.round() as i32;
+            let uy1 = v2.uv.y.round() as i32;
+            let gw = ux1 - ux0;
+            let gh = uy1 - uy0;
+            if gw <= 0 || gh <= 0 {
+                continue;
+            }
+            let qmin = row.pos + v0.pos.to_vec2() + glyph_shift;
+            let qx = (qmin.x * ppp).round() as i32;
+            let qy = (qmin.y * ppp).round() as i32;
+            for gy in 0..gh {
+                let ay = uy0 + gy;
+                if ay < 0 || ay as usize >= ah {
+                    continue;
+                }
+                let iy = qy + gy;
+                if iy < 0 || iy as usize >= img_h {
+                    continue;
+                }
+                for gx in 0..gw {
+                    let ax = ux0 + gx;
+                    if ax < 0 || ax as usize >= aw {
+                        continue;
+                    }
+                    let ix = qx + gx;
+                    if ix < 0 || ix as usize >= img_w {
+                        continue;
+                    }
+                    let src = atlas_img.pixels[ay as usize * aw + ax as usize];
+                    let alpha = src.a();
+                    if alpha == 0 {
+                        continue;
+                    }
+                    let world = origin
+                        + Vec2::new(
+                            (ix as f32 + 0.5) / ppp,
+                            (iy as f32 + 0.5) / ppp,
+                        );
+                    let color = sampler(world);
+                    let dst = pixels[iy as usize * img_w + ix as usize];
+                    if dst.a() == 0 {
+                        pixels[iy as usize * img_w + ix as usize] =
+                            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha);
+                    } else {
+                        let sa = alpha as f32 / 255.0;
+                        let da = dst.a() as f32 / 255.0;
+                        let oa = sa + da * (1.0 - sa);
+                        if oa > 0.0 {
+                            let r = color.r() as f32 * sa + dst.r() as f32 * (1.0 - sa);
+                            let g = color.g() as f32 * sa + dst.g() as f32 * (1.0 - sa);
+                            let b = color.b() as f32 * sa + dst.b() as f32 * (1.0 - sa);
+                            pixels[iy as usize * img_w + ix as usize] = Color32::from_rgba_premultiplied(
+                                r.round().clamp(0.0, 255.0) as u8,
+                                g.round().clamp(0.0, 255.0) as u8,
+                                b.round().clamp(0.0, 255.0) as u8,
+                                (oa * 255.0).round().clamp(0.0, 255.0) as u8,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    drop(atlas);
+    if pixels.iter().all(|c| c.a() == 0) {
+        return;
+    }
+    let image = ColorImage::new([img_w, img_h], pixels);
+    let options = egui::TextureOptions::NEAREST;
+    let tex_id = NAME_TEXTURES.with(|cache| {
+        let mut map = cache.borrow_mut();
+        if map.len() > 512 && !map.contains_key(&key) {
+            map.clear();
+        }
+        if let Some(entry) = map.get_mut(&key) {
+            if animated {
+                entry.handle.set(image, options);
+            }
+            entry.handle.id()
+        } else {
+            let handle = p
+                .ctx()
+                .load_texture(format!("aether-display-name-{key:016x}"), image, options);
+            let id = handle.id();
+            map.insert(key, CachedNameTexture { handle });
+            id
+        }
+    });
+    let draw_rect = Rect::from_min_size(
+        origin,
+        Vec2::new(img_w as f32 / ppp, img_h as f32 / ppp),
+    );
+    p.image(
+        tex_id,
+        draw_rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+}
+
 /// Paint a user display name with its Nitro style (font, colors, effect).
 /// Plain names take egui's normal text path so existing layout is unchanged.
 /// Returns the laid-out main text rect (used by callers for timestamps and
@@ -465,9 +835,12 @@ pub fn paint_name(
         return paint_plain(p, pos, align, name, size, default_color, max_width);
     }
     let font_id = styles.font_id();
+    let effect = styles.effect_id();
     let family = font_family_for_id(font_id);
     let spacing = letter_spacing_em(font_id);
-    let effect = styles.effect_id();
+
+    // `16371`: colors.filter(fF) -> filter integer 0..0xffffff, then contrast
+    // adjust against BACKGROUND_BASE_LOW (or #333 for TOON).
     let raw_colors: Vec<Color32> = styles
         .colors
         .iter()
@@ -475,185 +848,196 @@ pub fn paint_name(
         .filter(|c| *c <= 0xFF_FFFF)
         .map(hex)
         .collect();
-    let raw_has_colors = !raw_colors.is_empty();
-    let colors = if raw_colors.is_empty() {
-        default_colors(effect, default_color)
-    } else {
+    let has_raw_colors = !raw_colors.is_empty();
+    let palette = if has_raw_colors {
         raw_colors
+    } else {
+        default_colors(effect, default_color)
+    };
+    let bg = if effect == EFFECT_TOON {
+        TOON_CONTRAST_BG
+    } else {
+        CONTRAST_BG
+    };
+    let ratio = min_contrast_ratio(effect);
+    let colors: Vec<Color32> = if matches!(effect, EFFECT_SOLID | 1001..=1004) && !has_raw_colors {
+        vec![default_color]
+    } else {
+        palette
+            .into_iter()
+            .map(|c| lz_adjust(c, bg, ratio, 1.0))
+            .collect()
     };
     let main = colors.first().copied().unwrap_or(default_color);
 
-    let make = |color_at: &dyn Fn(usize, usize, char) -> Color32| {
-        p.layout_job(build_job(name, family.clone(), size, spacing, max_width, color_at))
-    };
+    if effect == EFFECT_GUMMY {
+        // Official `16371` Gummy path: one span per grapheme, cycling the
+        // adjusted palette for non-whitespace graphemes only.
+        let mut per_char = Vec::with_capacity(name.chars().count());
+        let mut color_idx = 0usize;
+        for ch in name.chars() {
+            if ch.is_whitespace() {
+                per_char.push(default_color);
+            } else {
+                per_char.push(colors[color_idx % colors.len().max(1)]);
+                color_idx += 1;
+            }
+        }
+        let job = build_job(name, family, size, spacing, max_width, Some(&per_char));
+        let galley = p.layout_job(job);
+        let rect = galley_rect(pos, align, galley.size());
+        p.galley(rect.min, galley, default_color);
+        return rect;
+    }
+
+    let job = build_job(name, family.clone(), size, spacing, max_width, None);
+    let galley = p.layout_job(job);
+    let rect = galley_rect(pos, align, galley.size());
+    let origin = snap_to_pixel(p, rect.min);
 
     match effect {
-        2 | 6 => {
-            // GRADIENT / GLOW: gradient across colors; GLOW adds a soft halo.
-            let job = build_job(
-                name,
-                family.clone(),
-                size,
-                spacing,
-                max_width,
-                &|idx, total, _| {
-                    let t = if total <= 1 {
-                        0.0
-                    } else {
-                        idx as f32 / (total - 1) as f32
-                    };
-                    gradient_sample(&colors, t, default_color)
-                },
+        EFFECT_GRADIENT | EFFECT_GLOW => {
+            // CSS `.gradient`: linear-gradient(to bottom right, stops) with
+            // background-size 100% auto and background-clip text. For a box of
+            // W x H, t = 0.5 + ((x-cx) + (y-cy)) / (W + H).
+            let stops = gradient_stops(&colors);
+            let box_rect = Rect::from_min_size(origin, galley.size());
+            let denom = (box_rect.width() + box_rect.height()).max(0.001);
+            let center = box_rect.center();
+            let sampler = |pos: Pos2| {
+                let t = 0.5 + ((pos.x - center.x) + (pos.y - center.y)) / denom;
+                sample_stops(&stops, t, main)
+            };
+            let key = texture_key(
+                p, name, font_id, size, max_width, effect, &colors, "gradient",
+                Vec2::ZERO, 0.0,
             );
-            let galley = p.layout_job(job);
-            let rect = galley_rect(pos, align, galley.size());
-            if effect == 6 {
-                let glow_main = Color32::from_rgba_unmultiplied(main.r(), main.g(), main.b(), 70);
-                let glow = make(&|_, _, _| glow_main);
-                let r = size * 0.16;
-                for off in ring(r) {
-                    p.galley(rect.min + off, glow.clone(), match_icon_color());
-                }
-            }
-            p.galley(rect.min, galley, match_icon_color());
+            paint_sampled_text(p, &galley, &rect, key, false, Vec2::ZERO, 0.0, &sampler);
             rect
         }
-        3 => {
-            // NEON: white fill, bright neon stroke, main-color glow.
-            let s = shades(main);
-            let glow = make(&|_, _, _| Color32::from_rgba_unmultiplied(main.r(), main.g(), main.b(), 90));
-            let stroke = make(&|_, _, _| s.neon_stroke);
-            let fill = make(&|_, _, _| Color32::WHITE);
-            let rect = galley_rect(pos, align, fill.size());
-            for off in ring(size * 0.16) {
-                p.galley(rect.min + off, glow.clone(), match_icon_color());
-            }
-            for off in ring(1.0 + 0.04 * size) {
-                p.galley(rect.min + off, stroke.clone(), match_icon_color());
-            }
-            p.galley(rect.min, fill, match_icon_color());
-            rect
-        }
-        4 => {
-            // TOON: gradient fill with a dark outline.
-            let s = shades(main);
-            let stroke = make(&|_, _, _| s.toon_stroke);
-            let fill = make(&|idx, total, _| {
-                let t = if total <= 1 {
-                    0.0
-                } else {
-                    idx as f32 / (total - 1) as f32
-                };
-                gradient_sample(&[s.light2, s.light1, s.main], t, s.main)
-            });
-            let rect = galley_rect(pos, align, fill.size());
-            for off in ring(1.6 + 0.04 * size) {
-                p.galley(rect.min + off, stroke.clone(), match_icon_color());
-            }
-            p.galley(rect.min, fill, match_icon_color());
-            rect
-        }
-        5 => {
-            // POP: white face, dark outline and a colored 3D shadow below.
-            let s = shades(main);
-            let face = make(&|_, _, _| Color32::WHITE);
-            let rect = galley_rect(pos, align, face.size());
-            let shadow = make(&|idx, total, _| {
-                let t = if total <= 1 {
-                    0.0
-                } else {
-                    idx as f32 / (total - 1) as f32
-                };
-                gradient_sample(&[s.light1, s.main], t, s.main)
-            });
-            let shadow_stroke = make(&|_, _, _| s.dark2);
-            let face_stroke = make(&|_, _, _| s.dark2);
-            let drop = Vec2::new(0.0, size * 0.08);
-            for off in ring(1.2 + 0.04 * size) {
-                p.galley(rect.min + drop + off, shadow_stroke.clone(), match_icon_color());
-            }
-            p.galley(rect.min + drop, shadow, match_icon_color());
-            for off in ring(1.2 + 0.04 * size) {
-                p.galley(rect.min + off, face_stroke.clone(), match_icon_color());
-            }
-            p.galley(rect.min, face, match_icon_color());
-            rect
-        }
-        7 => {
-            // PRISM: repeating rainbow across characters.
-            let job = build_job(
-                name,
-                family.clone(),
-                size,
-                spacing,
-                max_width,
-                &|idx, total, _| {
-                    let t = if total <= 1 {
-                        0.0
-                    } else {
-                        idx as f32 / total as f32
-                    };
-                    gradient_sample(&colors, t, main)
-                },
+        EFFECT_PRISM => {
+            // CSS `.prism`: repeating 90deg linear gradient, cycle
+            // max(nameLength ch, 38px), animated background-position-x from 0
+            // to -cycle over 2s linear. The last stop repeats color[0], so the
+            // repeat boundary is seamless.
+            let stops = prism_stops(&colors);
+            let ch = p
+                .ctx()
+                .fonts(|f| f.glyph_width(&FontId::new(size, family.clone()), '0'));
+            let name_len = UnicodeSegmentation::graphemes(name, true).count().max(1);
+            let cycle = ((name_len as f32 * ch).max(38.0)).max(0.001);
+            let time = p.ctx().input(|i| i.time);
+            let phase = (time / 2.0).rem_euclid(1.0) as f32;
+            // The tile starts at `box_left - phase * cycle`.
+            let shift = phase * cycle;
+            let box_left = origin.x;
+            let sampler = |pos: Pos2| {
+                let local = pos.x - box_left + shift;
+                let t = (local / cycle).rem_euclid(1.0);
+                sample_stops(&stops, t, main)
+            };
+            let key = texture_key(
+                p, name, font_id, size, max_width, effect, &colors, "prism",
+                Vec2::ZERO, 0.0,
             );
-            let galley = p.layout_job(job);
-            let rect = galley_rect(pos, align, galley.size());
-            p.galley(rect.min, galley, match_icon_color());
+            paint_sampled_text(p, &galley, &rect, key, true, Vec2::ZERO, 0.0, &sampler);
+            p.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
             rect
         }
-        8 => {
-            // GUMMY: per-letter palette cycling (whitespace is not colored
-            // and does not advance the palette index).
-            let mut color_idx = 0usize;
-            let mut per_char: Vec<Color32> = Vec::new();
-            for ch in name.chars() {
-                if ch.is_whitespace() {
-                    per_char.push(default_color);
-                } else {
-                    per_char.push(colors[color_idx % colors.len()]);
-                    color_idx += 1;
-                }
+        EFFECT_TOON => {
+            // CSS `.toon`: toon-stroke outline + `:before` vertical gradient
+            // (background-size 100% 400% shows the first 25% of the full stop
+            // list: white 0, light2 8%, light1 15%, main 25% -> 0/32/60/100%).
+            let s = shades(main);
+            let stroke_width = 1.6 + 0.04 * size;
+            for off in ring(stroke_width) {
+                p.galley(rect.min + off, galley.clone(), s.toon_stroke);
             }
-            let job = build_job(
-                name,
-                family.clone(),
-                size,
-                spacing,
-                max_width,
-                &|idx, _, _| per_char.get(idx).copied().unwrap_or(default_color),
+            p.galley(rect.min, galley.clone(), s.toon_stroke);
+            let stops = vec![
+                GradientStop { color: Color32::WHITE, pos: 0.0 },
+                GradientStop { color: s.light2, pos: 0.32 },
+                GradientStop { color: s.light1, pos: 0.6 },
+                GradientStop { color: s.main, pos: 1.0 },
+            ];
+            let box_rect = Rect::from_min_size(origin, galley.size());
+            let h = box_rect.height().max(0.001);
+            let sampler = |pos: Pos2| {
+                let t = ((pos.y - box_rect.top()) / h).clamp(0.0, 1.0);
+                sample_stops(&stops, t, s.main)
+            };
+            let key = texture_key(
+                p, name, font_id, size, max_width, effect, &colors, "toon-fill",
+                Vec2::ZERO, 0.0,
             );
-            let galley = p.layout_job(job);
-            let rect = galley_rect(pos, align, galley.size());
-            p.galley(rect.min, galley, match_icon_color());
+            paint_sampled_text(p, &galley, &rect, key, false, Vec2::ZERO, 0.0, &sampler);
+            rect
+        }
+        EFFECT_POP => {
+            // CSS `.pop`: white face + dark2 stroke, and a `:before` shadow
+            // translated down 0.08em with a light1/main gradient (bottom left,
+            // background-size 200% 200%, background-position 100% 0).
+            let s = shades(main);
+            let drop = Vec2::new(0.0, 0.08 * size);
+            let shadow_stops = vec![
+                GradientStop { color: s.light1, pos: 0.0 },
+                GradientStop { color: s.light1, pos: 0.06 },
+                GradientStop { color: s.main, pos: 0.20 },
+                GradientStop { color: s.main, pos: 0.50 },
+                GradientStop { color: s.light1, pos: 0.56 },
+                GradientStop { color: s.main, pos: 0.70 },
+                GradientStop { color: s.main, pos: 1.0 },
+            ];
+            let box_rect =
+                Rect::from_min_size(origin, galley.size()).translate(drop);
+            let w = box_rect.width().max(0.001);
+            let h = box_rect.height().max(0.001);
+            let cx = box_rect.left();
+            let cy = box_rect.center().y;
+            let sampler = |pos: Pos2| {
+                let t = 0.5 + (-(pos.x - cx) + (pos.y - cy)) / (2.0 * (w + h));
+                sample_stops(&shadow_stops, t, s.main)
+            };
+            let key = texture_key(
+                p, name, font_id, size, max_width, effect, &colors, "pop-shadow",
+                drop, drop.y + 2.0,
+            );
+            paint_sampled_text(p, &galley, &rect, key, false, drop, drop.y + 2.0, &sampler);
+            let stroke_width = 1.2 + 0.04 * size;
+            for off in ring(stroke_width) {
+                p.galley(rect.min + off, galley.clone(), s.dark2);
+            }
+            p.galley(rect.min, galley.clone(), Color32::WHITE);
+            rect
+        }
+        EFFECT_NEON => {
+            // CSS `.neon`: white fill, neon-stroke outline and
+            // `text-shadow: 0 0 calc(4px + .12em) main-color`.
+            let s = shades(main);
+            let stroke_width = 1.0 + 0.04 * size;
+            let glow_radius = 4.0 + 0.12 * size;
+            let glow_col = Color32::from_rgba_unmultiplied(main.r(), main.g(), main.b(), 65);
+            let glow_far = Color32::from_rgba_unmultiplied(main.r(), main.g(), main.b(), 35);
+            for off in ring(glow_radius * 0.55) {
+                p.galley(rect.min + off, galley.clone(), glow_col);
+            }
+            for off in ring(glow_radius) {
+                p.galley(rect.min + off, galley.clone(), glow_far);
+            }
+            for off in ring(stroke_width) {
+                p.galley(rect.min + off, galley.clone(), s.neon_stroke);
+            }
+            p.galley(rect.min, galley.clone(), Color32::WHITE);
             rect
         }
         _ => {
-            // SOLID (1) and unknown effects.
-            let color = if raw_has_colors {
-                main
-            } else {
-                default_color
-            };
-            let job = build_job(
-                name,
-                family.clone(),
-                size,
-                spacing,
-                max_width,
-                &|_, _, _| color,
-            );
-            let galley = p.layout_job(job);
-            let rect = galley_rect(pos, align, galley.size());
-            p.galley(rect.min, galley, match_icon_color());
+            // SOLID (1) and unknown/test effects.
+            let color = if has_raw_colors { main } else { default_color };
+            p.galley(rect.min, galley, color);
             rect
         }
     }
-}
-
-fn match_icon_color() -> Color32 {
-    // Explicit section colors always win; fallback only matters on empty
-    // galleys, where any opaque color is equivalent.
-    Color32::WHITE
 }
 
 fn paint_plain(
@@ -780,6 +1164,141 @@ mod tests {
                     galley.size().x > 0.0,
                     "display name font id {font_id} failed to layout"
                 );
+            }
+        });
+    }
+
+    #[test]
+    fn contrast_adjustment_matches_official_tinycolor_algorithm() {
+        let purple = hex(0x9502fd);
+        let gray = hex(0x666666);
+        let bg = crate::theme::GUILD_BG;
+        // Reference PRISM colors already pass the 2.5 contrast ratio.
+        assert_eq!(lz_adjust(purple, bg, min_contrast_ratio(EFFECT_PRISM), 1.0), purple);
+        assert_eq!(lz_adjust(gray, bg, min_contrast_ratio(EFFECT_PRISM), 1.0), gray);
+        // Black on TOON's #333 background is lifted by 0.05 lightness per step.
+        assert_eq!(
+            lz_adjust(Color32::BLACK, TOON_CONTRAST_BG, 3.0, 1.0),
+            hex(0x828282)
+        );
+        // Blurple against base-low already passes SOLID's 3.0 ratio.
+        assert_eq!(
+            lz_adjust(hex(0x5865f2), bg, min_contrast_ratio(EFFECT_SOLID), 1.0),
+            hex(0x5865f2)
+        );
+        // saturationFactor < 1 desaturates before contrast adjustment.
+        assert_eq!(
+            lz_adjust(purple, bg, min_contrast_ratio(EFFECT_PRISM), 0.5),
+            hex(0x8a41be)
+        );
+    }
+
+    #[test]
+    fn official_gradient_and_prism_stop_formulas() {
+        let c0 = hex(0x112233);
+        let c1 = hex(0x445566);
+        let c2 = hex(0x778899);
+        let g = gradient_stops(&[c0, c1, c2]);
+        let pos: Vec<f32> = g.iter().map(|s| s.pos).collect();
+        assert!((pos[0] - 0.1).abs() < 1e-6);
+        assert!((pos[1] - 0.5).abs() < 1e-6);
+        assert!((pos[2] - 0.9).abs() < 1e-6);
+        assert_eq!(sample_stops(&g, 0.05, Color32::BLACK), c0);
+        assert_eq!(sample_stops(&g, 0.5, Color32::BLACK), c1);
+        assert_eq!(sample_stops(&g, 0.95, Color32::BLACK), c2);
+        // Single color duplicates into a flat stop pair.
+        let one = gradient_stops(&[c0]);
+        assert_eq!(one.len(), 2);
+        assert_eq!(sample_stops(&one, 0.42, Color32::BLACK), c0);
+
+        let prism_colors = [c0, c1, c2, c1, c0];
+        let p = prism_stops(&prism_colors);
+        assert_eq!(p.len(), 6);
+        assert_eq!(p[0].pos, 0.0);
+        assert_eq!(p[5].pos, 1.0);
+        assert_eq!(p[5].color, c0); // last stop repeats colors[0]
+        assert!((p[1].pos - 0.2).abs() < 1e-6);
+        assert_eq!(sample_stops(&p, 0.2, Color32::BLACK), c1);
+    }
+
+    #[test]
+    fn prism_reference_screenshot_pattern_is_reproduced() {
+        // Reference screenshot `discordnamestyle.png`: 5 colors
+        // [#666666, #9502fd, #666666, #9502fd, #666666] in PRISM, 8 grapheme
+        // cycle ~= 91.5px (8ch at ~20px 8Bit), captured mid-animation. Stops
+        // are G 0%, P 20%, G 40%, P 60%, G 80%, G 100%.
+        let gray = hex(0x666666);
+        let purple = hex(0x9502fd);
+        let raw = [gray, purple, gray, purple, gray];
+        let bg = crate::theme::GUILD_BG;
+        let colors: Vec<Color32> = raw
+            .into_iter()
+            .map(|c| lz_adjust(c, bg, min_contrast_ratio(EFFECT_PRISM), 1.0))
+            .collect();
+        assert_eq!(colors, raw);
+        let stops = prism_stops(&colors);
+        let cycle = 91.5_f32;
+        let phase = 14.3_f32 / cycle; // tile origin 1291.7, box left 1306
+        let sample_at_x = |x_offset: f32| {
+            let local = x_offset + phase * cycle;
+            let t = (local / cycle).rem_euclid(1.0);
+            sample_stops(&stops, t, purple)
+        };
+        // Purple peaks at offsets 4, 40.6, 95.5; gray stops/plateau at
+        // offsets 22.3, 58.9..77.2.
+        assert_eq!(sample_at_x(4.0), purple);
+        assert_eq!(sample_at_x(22.3), gray);
+        assert_eq!(sample_at_x(40.6), purple);
+        assert_eq!(sample_at_x(60.0), gray);
+        assert_eq!(sample_at_x(70.0), gray);
+        assert_eq!(sample_at_x(77.2), gray);
+        assert_eq!(sample_at_x(95.5), purple);
+    }
+
+    #[test]
+    fn official_shade_derivation_matches_module_501803() {
+        let s = shades(hex(0x9502fd));
+        assert_eq!(s.main, hex(0x9502fd));
+        assert_eq!(s.light1, hex(0xaa35fd));
+        assert_eq!(s.light2, hex(0xd59afe));
+        assert_eq!(s.dark1, hex(0x590198));
+        assert_eq!(s.dark2, hex(0x1e0033));
+        assert_eq!(s.toon_stroke, hex(0x3c0165));
+        assert_eq!(s.neon_stroke, hex(0xaa33ff));
+    }
+
+    #[test]
+    fn paint_name_renders_all_effects_without_panicking() {
+        let ctx = Context::default();
+        install_fonts(&ctx);
+        let _ = ctx.run(Default::default(), |ctx| {
+            let painter = ctx.layer_painter(egui::LayerId::background());
+            for effect_id in [
+                EFFECT_SOLID,
+                EFFECT_GRADIENT,
+                EFFECT_NEON,
+                EFFECT_TOON,
+                EFFECT_POP,
+                EFFECT_GLOW,
+                EFFECT_PRISM,
+                EFFECT_GUMMY,
+            ] {
+                let styles = DisplayNameStyles {
+                    font_id: Some(8),
+                    effect_id: Some(effect_id),
+                    colors: vec![0x9502fd, 0x666666],
+                };
+                let rect = paint_name(
+                    &painter,
+                    Pos2::new(10.0, 10.0),
+                    Align2::LEFT_TOP,
+                    "steepmas",
+                    Some(&styles),
+                    20.0,
+                    Color32::WHITE,
+                    None,
+                );
+                assert!(rect.width() > 0.0 && rect.height() > 0.0);
             }
         });
     }

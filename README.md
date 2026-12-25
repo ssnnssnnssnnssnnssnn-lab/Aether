@@ -40,6 +40,9 @@ login page (it is preinstalled on Windows 11 and most Windows 10 systems).
   a Klipy GIF picker.
 - **Friends & profiles**: friends, pending requests, blocked users, add-friend,
   rich presence, and real profiles from Discord's API.
+- **Nitro display-name styles**: official display-name fonts, palettes and
+  contrast adjustment, smooth gradient rendering for Solid, Gradient, Glow,
+  Neon, Toon, Pop, Gummy and animated flowing Prism name effects.
 - **Settings**: modal settings window with Account, Data & Privacy, Billing,
   Voice & Video, Appearance, Notifications, Game Activity, Connected Apps and
   more, including Account Standing, logged-in devices, and account editing.

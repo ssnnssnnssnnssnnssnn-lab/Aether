@@ -46,8 +46,12 @@ pub fn resolve(store: &Store, user_id: u64) -> Option<ResolvedProfile> {
             .as_ref()
             .and_then(|p| p.avatar_decoration_data());
     }
-    if user.display_name_styles.is_none() {
-        user.display_name_styles = profile.as_ref().and_then(|p| p.display_name_styles());
+    // `/users/{id}/profile` is the authoritative, freshest source for the
+    // Nitro display-name style (font / effect / colors). A cached gateway or
+    // READY user object may still carry an older style, so prefer the profile
+    // even when the local user already has one.
+    if let Some(styles) = profile.as_ref().and_then(|p| p.display_name_styles()) {
+        user.display_name_styles = Some(styles);
     }
     let theme_colors = profile.as_ref().and_then(|p| p.theme_colors());
     let bio = profile
@@ -223,4 +227,51 @@ pub fn extras_blocks(
     }
 
     blocks
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aether_models::{DisplayNameStyles, UserProfile};
+
+    #[test]
+    fn resolve_prefers_fresh_profile_display_name_style_over_cached_user() {
+        let mut store = Store::default();
+        let stale = DisplayNameStyles {
+            font_id: Some(8),
+            effect_id: Some(8),
+            colors: vec![0, 0x4b0080, 0x9500ff, 0x4b0080],
+        };
+        let fresh = DisplayNameStyles {
+            font_id: Some(8),
+            effect_id: Some(7),
+            colors: vec![0x666666, 0x9502fd, 0x666666, 0x9502fd, 0x666666],
+        };
+        let user = User {
+            id: 7,
+            username: "steep".into(),
+            global_name: Some("steepmas".into()),
+            display_name_styles: Some(stale),
+            ..Default::default()
+        };
+        store.channels.insert(
+            70,
+            aether_models::Channel {
+                id: 70,
+                kind: 1,
+                recipients: vec![user.clone()],
+                ..Default::default()
+            },
+        );
+        store.profiles.insert(
+            7,
+            UserProfile {
+                user: Some(user),
+                display_name_styles: Some(fresh.clone()),
+                ..Default::default()
+            },
+        );
+        let resolved = resolve(&store, 7).expect("resolved");
+        assert_eq!(resolved.user.display_name_styles, Some(fresh));
+    }
 }

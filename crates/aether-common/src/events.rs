@@ -76,6 +76,13 @@ pub enum UiEvent {
         custom_status: Option<CustomStatus>,
         activities: Vec<Activity>,
     },
+    /// Gateway `USER_UPDATE`: updated user object (name, avatar, display-name
+    /// styles, etc.). `styles_present` distinguishes an explicit
+    /// `display_name_styles: null` (cleared) from a partial payload.
+    UserUpdate {
+        user: User,
+        styles_present: bool,
+    },
     /// Full profile fetched from `GET /users/{id}/profile` (`None` when the
     /// fetch failed — the UI keeps its local user data).
     ProfileLoaded {

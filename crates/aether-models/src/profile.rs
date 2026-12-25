@@ -164,17 +164,19 @@ impl UserProfile {
             .or_else(|| self.avatar_decoration_data.clone())
     }
 
-    /// Nitro Display Name Style from the embedded user / profile details.
+    /// Nitro Display Name Style from the profile payload. Profile-specific
+    /// fields (`user_profile`, top-level) are preferred over the embedded
+    /// user record, which may be a stale copy from READY.
     pub fn display_name_styles(&self) -> Option<DisplayNameStyles> {
-        self.user
+        self.user_profile
             .as_ref()
-            .and_then(|u| u.display_name_styles.clone())
-            .or_else(|| {
-                self.user_profile
-                    .as_ref()
-                    .and_then(|d| d.display_name_styles.clone())
-            })
+            .and_then(|d| d.display_name_styles.clone())
             .or_else(|| self.display_name_styles.clone())
+            .or_else(|| {
+                self.user
+                    .as_ref()
+                    .and_then(|u| u.display_name_styles.clone())
+            })
     }
 
     pub fn mutual_friends_count(&self) -> usize {
