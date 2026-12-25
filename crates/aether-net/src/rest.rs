@@ -12,6 +12,10 @@ use std::sync::RwLock;
 
 pub use base64::Engine as _;
 
+/// Official web login/reset pages run on API v9; auth recovery endpoints and
+/// the immediate password PATCH use the same version.
+const AUTH_API_BASE: &str = "https://discord.com/api/v9";
+
 pub struct RestClient {
     http: reqwest::Client,
     token: RwLock<Option<String>>,
@@ -437,17 +441,86 @@ impl RestClient {
         link: &str,
         new_password: &str,
     ) -> Result<ResetOutcome, String> {
-        let (kind, token) = parse_reset_link(link)?;
+        let trimmed = link.trim().replace("&amp;", "&");
+        let direct = trimmed.starts_with("discord://")
+            || trimmed.contains("discord.com/reset")
+            || trimmed.contains("discord.com/login/one-time")
+            || trimmed.contains("discordapp.com/reset")
+            || trimmed.contains("discordapp.com/login/one-time")
+            || !trimmed.starts_with("http");
+        let (kind, token) = if direct {
+            parse_reset_link(&trimmed)?
+        } else {
+            // Email clients often wrap links in Discord click-tracking URLs;
+            // follow redirects (or look for a Discord recovery URL in the
+            // response) to recover the real token.
+            let resolved = self.resolve_email_link(&trimmed).await?;
+            parse_reset_link(&resolved)?
+        };
         match kind {
-            ResetLinkKind::PasswordReset => self.reset_password(&token, new_password).await,
+            ResetLinkKind::PasswordReset => self
+                .reset_password(&token, new_password)
+                .await
+                .map_err(|e| format!("Password reset failed: {e}")),
             ResetLinkKind::OneTimeLogin => {
-                let auth_token = self.one_time_login(&token).await?;
+                let auth_token = self
+                    .one_time_login(&token)
+                    .await
+                    .map_err(|e| format!("One-time login failed: {e}"))?;
                 let token = self
                     .set_password_with_token(&auth_token, new_password)
-                    .await?;
+                    .await
+                    .map_err(|e| format!("Setting new password failed: {e}"))?;
                 Ok(ResetOutcome::LoggedIn(token))
             }
         }
+    }
+
+    /// Resolve a Discord email click-tracking URL to its final recovery URL.
+    async fn resolve_email_link(&self, link: &str) -> Result<String, String> {
+        let lower = link.to_ascii_lowercase();
+        let host_ok = lower
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|host| {
+                host == "discord.com"
+                    || host.ends_with(".discord.com")
+                    || host == "discordapp.com"
+                    || host.ends_with(".discordapp.com")
+            });
+        if !host_ok {
+            return Err("That link is not a Discord recovery link".into());
+        }
+        let rb = self
+            .http
+            .get(link)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+        let resp = Self::send_with_retry(rb).await?;
+        let final_url = resp.url().to_string();
+        if final_url.contains("token=") {
+            return Ok(final_url);
+        }
+        let body = resp.text().await.unwrap_or_default();
+        for needle in [
+            "discord.com/reset#token=",
+            "discord.com/reset?token=",
+            "discord.com/login/one-time?token=",
+            "discordapp.com/reset#token=",
+            "discordapp.com/login/one-time?token=",
+        ] {
+            if let Some(idx) = body.find(needle) {
+                let rest = &body[idx..];
+                let end = rest
+                    .find(|c: char| matches!(c, '"' | '\'' | '<' | ' ' | '\n' | '\r'))
+                    .unwrap_or(rest.len());
+                let raw = rest[..end].replace("&amp;", "&");
+                if raw.contains("token=") {
+                    return Ok(raw);
+                }
+            }
+        }
+        Err("Could not find a recovery token in that link; paste the full link from the email (or click it once in your browser and copy the address bar URL).".into())
     }
 
     /// `POST /auth/reset` with `{token, password, source}`. Returns a new
@@ -459,7 +532,7 @@ impl RestClient {
     ) -> Result<ResetOutcome, String> {
         let rb = self
             .http
-            .post(format!("{API_BASE}/auth/reset"))
+            .post(format!("{AUTH_API_BASE}/auth/reset"))
             .header("Origin", endpoints::ORIGIN)
             .header("Referer", "https://discord.com/reset")
             .json(&json!({
@@ -511,7 +584,7 @@ impl RestClient {
     ) -> Result<String, String> {
         let rb = self
             .http
-            .post(format!("{API_BASE}/auth/reset"))
+            .post(format!("{AUTH_API_BASE}/auth/reset"))
             .header("Origin", endpoints::ORIGIN)
             .header("Referer", "https://discord.com/reset")
             .json(&json!({
@@ -540,7 +613,7 @@ impl RestClient {
     pub async fn one_time_login(&self, ticket: &str) -> Result<String, String> {
         let rb = self
             .http
-            .post(format!("{API_BASE}/auth/one-time-login"))
+            .post(format!("{AUTH_API_BASE}/auth/one-time-login"))
             .header("Origin", endpoints::ORIGIN)
             .header("Referer", endpoints::WEB_LOGIN_URL)
             .json(&json!({ "ticket": ticket }));
@@ -568,9 +641,10 @@ impl RestClient {
     ) -> Result<String, String> {
         let rb = self
             .http
-            .patch(format!("{API_BASE}/users/@me"))
+            .patch(format!("{AUTH_API_BASE}/users/@me"))
             .header("Authorization", auth_token)
             .header("Origin", endpoints::ORIGIN)
+            .header("Referer", "https://discord.com/channels/@me")
             .json(&json!({ "password": new_password }));
         let resp = Self::send_with_retry(rb).await?;
         let status = resp.status();
@@ -1244,7 +1318,11 @@ fn format_discord_error(status: reqwest::StatusCode, body: &Value) -> String {
 
 /// Parse an emailed recovery link (or raw token) into its token and kind.
 pub fn parse_reset_link(input: &str) -> Result<(ResetLinkKind, String), String> {
-    let raw = input.trim();
+    let raw = input
+        .trim()
+        .trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | '`' | '\r' | '\n'));
+    let raw = raw.replace("&amp;", "&");
+    let raw = raw.as_str();
     if raw.is_empty() {
         return Err("Paste the link from the Discord email first".into());
     }
