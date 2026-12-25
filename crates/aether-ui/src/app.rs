@@ -81,6 +81,11 @@ pub struct AetherApp {
     /// Mode to enter once the splash finishes (Login, or Main when a stored
     /// session is being restored).
     splash_next: Mode,
+    /// Official Discord full-window app-boot / connecting screen
+    /// (`Mode::Loading`), shown after the splash and before Login/Main.
+    loading_screen: Option<views::loading::LoadingState>,
+    /// Mode to enter once the loading screen has faded out.
+    loading_next: Mode,
 }
 
 impl AetherApp {
@@ -409,6 +414,8 @@ impl AetherApp {
             rail_hover: Default::default(),
             splash: None,
             splash_next: Mode::Login,
+            loading_screen: None,
+            loading_next: Mode::Login,
         };
         if start_demo
             && std::env::var("AETHER_DEBUG_UI")
@@ -441,11 +448,18 @@ impl AetherApp {
             app.open_new_thread(demo::GENERAL, mid);
         }
         // Start on the official Discord splash screen; once it finishes the
-        // window resizes into the main client and enters the saved mode.
+        // window resizes into the main client, shows the official app-boot /
+        // connecting screen (web chunk 868544 / module OU, after splash and
+        // before Login/Main), then enters the saved mode.
+        let final_mode = app.store.mode;
+        app.splash_next = final_mode;
+        app.loading_next = final_mode;
         if views::splash::should_show(start_demo) {
-            app.splash_next = app.store.mode;
             app.store.mode = Mode::Splash;
             app.splash = Some(views::splash::SplashState::new());
+        } else if views::loading::should_show(start_demo) {
+            app.store.mode = Mode::Loading;
+            app.loading_screen = Some(views::loading::LoadingState::new(&ctx));
         }
         app
     }
@@ -1751,6 +1765,7 @@ impl AetherApp {
         let ready = (self.store.demo
             || self.store.me.is_some()
             || self.store.mode == Mode::Splash
+            || self.store.mode == Mode::Loading
             || started.elapsed() > std::time::Duration::from_secs(10))
             && started.elapsed() >= min_wait;
         if frames > 40
@@ -2848,10 +2863,65 @@ impl eframe::App for AetherApp {
                     return;
                 }
                 views::splash::SplashAction::Finished => {
-                    self.store.mode = self.splash_next;
                     self.splash = None;
+                    if views::loading::should_show(self.store.demo) {
+                        // The main window is now 1400x860: hand off to the
+                        // official full-window boot/connecting overlay first.
+                        self.loading_next = self.splash_next;
+                        self.store.mode = Mode::Loading;
+                        self.loading_screen = Some(views::loading::LoadingState::new(ctx));
+                        ctx.request_repaint();
+                        return;
+                    }
+                    self.store.mode = self.splash_next;
                     ctx.request_repaint();
                     // Fall through and draw the normal UI at the new size.
+                }
+            }
+        }
+
+        // 2c. official full-window app-boot / connecting overlay
+        if self.store.mode == Mode::Loading {
+            let action = match self.loading_screen.as_mut() {
+                Some(loading) => loading.tick(ctx),
+                None => views::loading::LoadingAction::Finished,
+            };
+            match action {
+                views::loading::LoadingAction::Continue => {
+                    if let Some(loading) = self.loading_screen.as_mut() {
+                        loading.paint(ctx, None);
+                    }
+                    ctx.request_repaint_after(std::time::Duration::from_millis(16));
+                    self.maybe_screenshot(ctx);
+                    return;
+                }
+                views::loading::LoadingAction::Fading { elapsed_ms } => {
+                    // Official exit: the real client UI is already mounted
+                    // underneath and the overlay fades out over it while the
+                    // spinner scales to 0.5. Draw the destination mode first
+                    // (without committing it), then the translucent overlay.
+                    let next = self.loading_next;
+                    let saved = self.store.mode;
+                    self.store.mode = next;
+                    views::title_bar::show(self, ctx);
+                    match next {
+                        Mode::Login => views::login::show(self, ctx),
+                        Mode::Main => self.show_main(ctx),
+                        _ => {}
+                    }
+                    self.store.mode = saved;
+                    if let Some(loading) = self.loading_screen.as_mut() {
+                        loading.paint(ctx, Some(elapsed_ms));
+                    }
+                    ctx.request_repaint();
+                    self.maybe_screenshot(ctx);
+                    return;
+                }
+                views::loading::LoadingAction::Finished => {
+                    self.store.mode = self.loading_next;
+                    self.loading_screen = None;
+                    ctx.request_repaint();
+                    // Fall through: reveal the destination UI this frame.
                 }
             }
         }
@@ -2954,7 +3024,7 @@ impl eframe::App for AetherApp {
         }
         views::title_bar::show(self, ctx);
         match self.store.mode {
-            Mode::Splash => {}
+            Mode::Splash | Mode::Loading => {}
             Mode::Login => views::login::show(self, ctx),
             Mode::Main => {
                 self.show_main(ctx);

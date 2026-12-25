@@ -47,7 +47,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
 
             // ── Center: icon + title ────────────────────────────────────
             let (title, guild) = match app.store.mode {
-                Mode::Splash | Mode::Login => ("Aether".to_string(), None),
+                Mode::Splash | Mode::Loading | Mode::Login => ("Aether".to_string(), None),
                 Mode::Main => match app
                     .store
                     .selected_guild
