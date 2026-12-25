@@ -4,7 +4,7 @@ use aether_models::{
     AuthSession, Channel, HarvestStatus, Message, Relationship, SafetyHub, User, UserProfile,
 };
 use aether_common::endpoints::{self, API_BASE};
-use aether_common::events::{ForgotPasswordMethod, PollDraftAnswer};
+use aether_common::events::PollDraftAnswer;
 pub use aether_common::events::PageAnswer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -387,17 +387,19 @@ impl RestClient {
     }
 
     /// `POST /auth/mfa/totp`.
-    /// `POST /auth/forgot` with `{login}` - asks Discord to email either a
-    /// password-reset link or a one-time login link. The response `method`
-    /// (`one_time_login` / `password_reset`) selects which email is sent.
-    pub async fn forgot_password(&self, login: &str) -> Result<ForgotPasswordMethod, String> {
-        let body = self
-            .post_json("/auth/forgot", &json!({ "login": login }))
-            .await?;
-        Ok(match body["method"].as_str() {
-            Some("one_time_login") => ForgotPasswordMethod::OneTimeLogin,
-            _ => ForgotPasswordMethod::PasswordReset,
-        })
+    /// `POST /auth/forgot` with `{login}` - requests a password-reset email
+    /// for the account matching the login (email or phone). Uses the same API
+    /// version (v9) and browser Origin/Referer as Discord's official web login
+    /// page.
+    pub async fn forgot_password(&self, login: &str) -> Result<(), String> {
+        let rb = self
+            .http
+            .post("https://discord.com/api/v9/auth/forgot")
+            .header("Origin", endpoints::ORIGIN)
+            .header("Referer", endpoints::WEB_LOGIN_URL)
+            .json(&json!({ "login": login }));
+        let resp = Self::send_with_retry(rb).await?;
+        error_for_status(resp).await.map(|_| ())
     }
 
     pub async fn totp(&self, code: &str, ticket: &str) -> Result<String, String> {

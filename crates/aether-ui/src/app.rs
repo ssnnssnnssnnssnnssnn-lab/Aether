@@ -2713,23 +2713,12 @@ impl AetherApp {
             UiEvent::ForgotPasswordResult(result) => {
                 self.store.login.resetting = false;
                 match result {
-                    Ok(aether_net::events::ForgotPasswordMethod::OneTimeLogin) => {
+                    Ok(()) => {
                         self.store.login.reset_ok = true;
                         self.store.login.reset_message = Some(
-                            "Check your email for a login link. Tap the link in your email to sign in instantly — no password needed."
+                            "Password reset email sent. Check your inbox for the reset link."
                                 .into(),
                         );
-                    }
-                    Ok(aether_net::events::ForgotPasswordMethod::PasswordReset) => {
-                        self.store.login.reset_ok = true;
-                        let login = self.store.login.login.trim().to_string();
-                        self.store.login.reset_message = Some(if login.is_empty() {
-                            "Instructions Sent. We sent instructions to change your password, please check both your inbox and spam folder.".into()
-                        } else {
-                            format!(
-                                "Instructions Sent. We sent instructions to change your password to {login}, please check both your inbox and spam folder."
-                            )
-                        });
                     }
                     Err(e) => {
                         self.store.login.reset_ok = false;

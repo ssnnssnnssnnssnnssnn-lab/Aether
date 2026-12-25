@@ -293,9 +293,8 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             );
             ui.ctx().open_url(egui::OpenUrl::new_tab("https://discord.com/reset"));
         } else {
-            // Real Discord flow: POST /auth/forgot { login } sends either a
-            // password-reset email or a one-time login link (Discord chooses
-            // via the response `method`).
+            // Standard Discord forgot-password flow: POST /auth/forgot { login }
+            // requests the password-reset email to the account's address.
             app.store.login.resetting = true;
             app.store.login.reset_message = None;
             app.command(aether_net::Command::ForgotPassword { login });
@@ -306,7 +305,7 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         ui.painter().text(
             Pos2::new(x, y),
             Align2::LEFT_TOP,
-            "Sending email...",
+            "Sending password reset email...",
             egui::FontId::proportional(12.0),
             theme::TEXT_MUTED,
         );

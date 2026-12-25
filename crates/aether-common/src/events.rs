@@ -159,9 +159,8 @@ pub enum UiEvent {
         result: Result<Vec<GifItem>, String>,
     },
     /// Result of `POST /auth/forgot` from the login screen's
-    /// "Forgot your password?" link. Discord chooses between a password-reset
-    /// email and a one-time login link (`method` in the response body).
-    ForgotPasswordResult(Result<ForgotPasswordMethod, String>),
+    /// "Forgot your password?" link.
+    ForgotPasswordResult(Result<(), String>),
     /// Result of `PUT /channels/{cid}/polls/{mid}/answers/@me`.
     PollVoteResult {
         channel_id: u64,
@@ -213,14 +212,6 @@ pub enum UiEvent {
     DataHarvestUpdated {
         result: Result<aether_models::HarvestStatus, String>,
     },
-}
-
-/// Which email Discord sent from `POST /auth/forgot` (official enum
-/// `511815::D`: `one_time_login` / `password_reset`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ForgotPasswordMethod {
-    OneTimeLogin,
-    PasswordReset,
 }
 
 /// Which account field an [`UiEvent::AccountUpdated`] response belongs to.
