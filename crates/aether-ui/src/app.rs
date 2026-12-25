@@ -103,6 +103,16 @@ impl AetherApp {
             if ui.split(',').any(|f| f == "settings") {
                 store.settings_open = true;
             }
+            if ui.split(',').any(|f| f == "poll" || f == "pollfilled") {
+                let mut comp = views::poll::PollComposer::new(demo::GENERAL);
+                if ui.split(',').any(|f| f == "pollfilled") {
+                    comp.question = "What should we build next?".into();
+                    comp.answers[0].text = "Voice channels".into();
+                    comp.answers[1].text = "Polls".into();
+                    comp.answers[0].emoji = Some("🚀".into());
+                }
+                store.poll_composer = Some(comp);
+            }
             if ui.split(',').any(|f| f == "popout") {
                 store.popout = Some(crate::store::Popout::Profile {
                     user_id: demo::ME,
@@ -197,6 +207,7 @@ impl AetherApp {
                                 name: Some((*e).into()),
                                 animated: false,
                             },
+                            ..Default::default()
                         });
                     }
                 }
@@ -1153,6 +1164,7 @@ impl AetherApp {
                             count: 1,
                             me: true,
                             emoji,
+                            ..Default::default()
                         });
                     }
                 } else if let Some(idx) = msg
@@ -2175,6 +2187,16 @@ impl AetherApp {
                             if existing.kind == 0 && m.kind != 0 {
                                 existing.kind = m.kind;
                             }
+                            // Poll updates (e.g. finalized results / expiry)
+                            // arrive as partial MESSAGE_UPDATEs: keep the
+                            // existing vote reactions unless the update
+                            // carries a new poll payload.
+                            if let Some(poll) = m.poll.clone() {
+                                existing.poll = Some(poll);
+                                if !m.reactions.is_empty() {
+                                    existing.reactions = m.reactions.clone();
+                                }
+                            }
                         }
                     }
                 }
@@ -2501,6 +2523,24 @@ impl AetherApp {
                 self.store
                     .apply_reaction_event(channel_id, message_id, &emoji, user_id, action);
             }
+            UiEvent::PollVoteResult {
+                channel_id,
+                message_id,
+                result,
+            } => {
+                views::poll::on_vote_result(self, channel_id, message_id, result);
+            }
+            UiEvent::PollSendResult { result } => {
+                views::poll::on_poll_send_result(self, result);
+            }
+            UiEvent::PollVotesSynced {
+                channel_id,
+                message_id,
+                votes,
+            } => {
+                self.store
+                    .apply_poll_votes_synced(channel_id, message_id, &votes);
+            }
             UiEvent::MessagesBulkDeleted { channel_id, ids } => {
                 for message_id in ids {
                     self.store.forget_message(channel_id, message_id);
@@ -2673,12 +2713,23 @@ impl AetherApp {
             UiEvent::ForgotPasswordResult(result) => {
                 self.store.login.resetting = false;
                 match result {
-                    Ok(()) => {
+                    Ok(aether_net::events::ForgotPasswordMethod::OneTimeLogin) => {
                         self.store.login.reset_ok = true;
                         self.store.login.reset_message = Some(
-                            "Password reset email sent. Check your inbox for the reset link."
+                            "Check your email for a login link. Tap the link in your email to sign in instantly — no password needed."
                                 .into(),
                         );
+                    }
+                    Ok(aether_net::events::ForgotPasswordMethod::PasswordReset) => {
+                        self.store.login.reset_ok = true;
+                        let login = self.store.login.login.trim().to_string();
+                        self.store.login.reset_message = Some(if login.is_empty() {
+                            "Instructions Sent. We sent instructions to change your password, please check both your inbox and spam folder.".into()
+                        } else {
+                            format!(
+                                "Instructions Sent. We sent instructions to change your password to {login}, please check both your inbox and spam folder."
+                            )
+                        });
                     }
                     Err(e) => {
                         self.store.login.reset_ok = false;
@@ -3058,6 +3109,9 @@ impl eframe::App for AetherApp {
         }
         if self.new_thread_open && self.store.mode == Mode::Main {
             views::new_thread::show(self, ctx);
+        }
+        if self.store.poll_composer.is_some() && self.store.mode == Mode::Main {
+            views::poll::show_composer(self, ctx);
         }
         if self.store.pending_delete.is_some() && self.store.mode == Mode::Main {
             views::delete_confirm::show(self, ctx);

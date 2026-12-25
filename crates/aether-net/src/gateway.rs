@@ -364,6 +364,9 @@ async fn dispatch(t: &str, d: &Value, ev: &flume::Sender<UiEvent>, state: &mut S
         "MESSAGE_REACTION_REMOVE" => emit_reaction(d, ev, ReactionAction::Remove),
         "MESSAGE_REACTION_REMOVE_EMOJI" => emit_reaction(d, ev, ReactionAction::RemoveEmoji),
         "MESSAGE_REACTION_REMOVE_ALL" => emit_reaction(d, ev, ReactionAction::RemoveAll),
+        "MESSAGE_POLL_VOTE_ADD" => emit_poll_vote(d, ev, true),
+        "MESSAGE_POLL_VOTE_REMOVE" => emit_poll_vote(d, ev, false),
+        "MESSAGE_POLL_VOTE_ADD_MANY" => emit_poll_votes_synced(d, ev),
         "MESSAGE_DELETE_BULK" => {
             let cid = d["channel_id"]
                 .as_str()
@@ -838,6 +841,67 @@ fn emit_reaction(d: &Value, ev: &flume::Sender<UiEvent>, action: ReactionAction)
     });
 }
 
+fn json_id(v: &Value) -> Option<u64> {
+    v.as_u64().or_else(|| {
+        v.as_str()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+    })
+}
+
+/// Gateway poll vote events carry `answer_id` instead of a reaction `emoji`
+/// object; the official client rewrites them to MESSAGE_REACTION_ADD/REMOVE
+/// with `emoji: { id: answer_id, name: "" }`.
+fn emit_poll_vote(d: &Value, ev: &flume::Sender<UiEvent>, add: bool) {
+    let (Some(channel_id), Some(message_id), Some(answer_id)) = (
+        json_id(&d["channel_id"]),
+        json_id(&d["message_id"]),
+        json_id(&d["answer_id"]),
+    ) else {
+        return;
+    };
+    let user_id = json_id(&d["user_id"]);
+    let emoji = ReactionEmoji {
+        id: Some(answer_id),
+        name: Some(String::new()),
+        animated: false,
+    };
+    let _ = ev.send(UiEvent::ReactionEvent {
+        channel_id,
+        message_id,
+        emoji,
+        user_id,
+        action: if add {
+            ReactionAction::Add
+        } else {
+            ReactionAction::Remove
+        },
+    });
+}
+
+fn emit_poll_votes_synced(d: &Value, ev: &flume::Sender<UiEvent>) {
+    let (Some(channel_id), Some(message_id)) = (json_id(&d["channel_id"]), json_id(&d["message_id"]))
+    else {
+        return;
+    };
+    let mut votes = Vec::new();
+    for v in d["votes"].as_array().into_iter().flatten() {
+        let Some(answer_id) = json_id(&v["answer_id"]).or_else(|| json_id(&v["id"])) else {
+            continue;
+        };
+        let count = v["count"]
+            .as_u64()
+            .or_else(|| v["count_details"]["vote"].as_u64())
+            .unwrap_or(0) as u32;
+        let me = v["me_voted"].as_bool().or_else(|| v["me_vote"].as_bool()).unwrap_or(false);
+        votes.push((answer_id as u32, count, me));
+    }
+    let _ = ev.send(UiEvent::PollVotesSynced {
+        channel_id,
+        message_id,
+        votes,
+    });
+}
+
 fn parse_activity_emoji(v: &Value) -> Option<ActivityEmoji> {
     if !v.is_object() {
         return None;
@@ -1088,6 +1152,52 @@ mod tests {
                 user_id: Some(7),
                 emoji
             } if emoji.key() == "👍"
+        )));
+    }
+
+    #[tokio::test]
+    async fn poll_vote_events_emit_reaction_updates() {
+        let (tx, rx) = flume::unbounded();
+        let mut state = SessionState::default();
+        dispatch(
+            "MESSAGE_POLL_VOTE_ADD",
+            &json!({"channel_id":"10","message_id":"20","user_id":"7","answer_id":2}),
+            &tx,
+            &mut state,
+        )
+        .await;
+        dispatch(
+            "MESSAGE_POLL_VOTE_REMOVE",
+            &json!({"channel_id":"10","message_id":"20","user_id":"7","answer_id":2}),
+            &tx,
+            &mut state,
+        )
+        .await;
+        dispatch(
+            "MESSAGE_POLL_VOTE_ADD_MANY",
+            &json!({"channel_id":"10","message_id":"20","votes":[
+                {"answer_id":1,"count":4,"me_voted":true},
+                {"answer_id":2,"count":2,"me_voted":false}
+            ]}),
+            &tx,
+            &mut state,
+        )
+        .await;
+        let evs: Vec<UiEvent> = rx.try_iter().collect();
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            UiEvent::ReactionEvent { channel_id: 10, message_id: 20, emoji, user_id: Some(7), action: ReactionAction::Add }
+                if emoji.id == Some(2) && emoji.name.as_deref() == Some("")
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            UiEvent::ReactionEvent { channel_id: 10, message_id: 20, emoji, user_id: Some(7), action: ReactionAction::Remove }
+                if emoji.id == Some(2)
+        )));
+        assert!(evs.iter().any(|e| matches!(
+            e,
+            UiEvent::PollVotesSynced { channel_id: 10, message_id: 20, votes }
+                if votes == &vec![(1, 4, true), (2, 2, false)]
         )));
     }
 

@@ -67,6 +67,8 @@ pub enum Icon {
     Copy,
     /// Chat bubble with an unread dot (Mark Unread).
     MarkUnread,
+    /// Official Discord PollsIcon (composer "+" menu / poll affordances).
+    Poll,
     /// Any icon in the official catalog by snake_case key.
     Named(&'static str),
 }
@@ -129,6 +131,7 @@ impl Icon {
             Icon::More => "more_horizontal",
             Icon::Copy => "copy",
             Icon::MarkUnread => "chat_mark_unread",
+            Icon::Poll => "polls",
             Icon::Named(name) => name,
         }
     }
@@ -196,7 +199,7 @@ mod tests {
             Icon::Phone, Icon::Video, Icon::AddUser, Icon::Reply, Icon::Trash, Icon::Sticker,
             Icon::Pencil, Icon::Shield, Icon::Palette, Icon::User, Icon::Gem, Icon::Gift,
             Icon::Card, Icon::Accessibility, Icon::Language, Icon::Gamepad, Icon::Link,
-            Icon::Window, Icon::More, Icon::Copy, Icon::MarkUnread,
+            Icon::Window, Icon::More, Icon::Copy, Icon::MarkUnread, Icon::Poll,
         ];
         for icon in all {
             let name = icon.official_name();

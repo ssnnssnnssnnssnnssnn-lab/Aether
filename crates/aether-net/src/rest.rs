@@ -4,6 +4,7 @@ use aether_models::{
     AuthSession, Channel, HarvestStatus, Message, Relationship, SafetyHub, User, UserProfile,
 };
 use aether_common::endpoints::{self, API_BASE};
+use aether_common::events::{ForgotPasswordMethod, PollDraftAnswer};
 pub use aether_common::events::PageAnswer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -386,12 +387,17 @@ impl RestClient {
     }
 
     /// `POST /auth/mfa/totp`.
-    /// `POST /auth/forgot` with `{login}` — asks Discord to email a password
-    /// reset link to the account matching the login (email or phone).
-    pub async fn forgot_password(&self, login: &str) -> Result<(), String> {
-        self.post_json("/auth/forgot", &json!({ "login": login }))
-            .await
-            .map(|_| ())
+    /// `POST /auth/forgot` with `{login}` - asks Discord to email either a
+    /// password-reset link or a one-time login link. The response `method`
+    /// (`one_time_login` / `password_reset`) selects which email is sent.
+    pub async fn forgot_password(&self, login: &str) -> Result<ForgotPasswordMethod, String> {
+        let body = self
+            .post_json("/auth/forgot", &json!({ "login": login }))
+            .await?;
+        Ok(match body["method"].as_str() {
+            Some("one_time_login") => ForgotPasswordMethod::OneTimeLogin,
+            _ => ForgotPasswordMethod::PasswordReset,
+        })
     }
 
     pub async fn totp(&self, code: &str, ticket: &str) -> Result<String, String> {
@@ -502,6 +508,84 @@ impl RestClient {
         } else {
             self.delete(&path).await.map(|_| ())
         }
+    }
+
+    /// Create a poll message (`POST /channels/{id}/messages` with the official
+    /// `poll` object: question, answers, allow_multiselect, duration hours and
+    /// layout_type; content is empty like `sendPollMessage`).
+    pub async fn send_poll(
+        &self,
+        channel_id: u64,
+        question: &str,
+        answers: &[PollDraftAnswer],
+        allow_multiselect: bool,
+        duration: u32,
+    ) -> Result<Message, String> {
+        let nonce = chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or(0)
+            .to_string();
+        let answers_json: Vec<Value> = answers
+            .iter()
+            .filter_map(|a| {
+                let text = a.text.trim();
+                if text.is_empty() {
+                    return None;
+                }
+                let mut media = serde_json::Map::new();
+                media.insert("text".into(), json!(text));
+                if let Some(emoji) = a.emoji.as_deref().filter(|e| !e.is_empty()) {
+                    media.insert("emoji".into(), json!({ "name": emoji }));
+                }
+                Some(json!({ "poll_media": Value::Object(media) }))
+            })
+            .collect();
+        let payload = json!({
+            "content": "",
+            "tts": false,
+            "poll": {
+                "question": { "text": question.trim() },
+                "answers": answers_json,
+                "allow_multiselect": allow_multiselect,
+                "duration": duration,
+                "layout_type": 1,
+            },
+            "nonce": nonce,
+        });
+        let body = self
+            .post_json_ctx(
+                &format!("/channels/{channel_id}/messages"),
+                &payload,
+                Some("poll_creation"),
+            )
+            .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
+    }
+
+    /// Submit or replace our vote on a poll
+    /// (`PUT /channels/{cid}/polls/{mid}/answers/@me` with `{answer_ids}`).
+    pub async fn set_poll_vote(
+        &self,
+        channel_id: u64,
+        message_id: u64,
+        answer_ids: &[u32],
+    ) -> Result<(), String> {
+        self.put_json(
+            &format!("/channels/{channel_id}/polls/{message_id}/answers/@me"),
+            &json!({ "answer_ids": answer_ids }),
+        )
+        .await
+        .map(|_| ())
+    }
+
+    /// End a poll early (`POST /channels/{cid}/polls/{mid}/expire`).
+    pub async fn expire_poll(&self, channel_id: u64, message_id: u64) -> Result<(), String> {
+        self.post_json(
+            &format!("/channels/{channel_id}/polls/{message_id}/expire"),
+            &json!({}),
+        )
+        .await
+        .map(|_| ())
     }
 
     /// Send a sticker message (`POST /channels/{id}/messages` with

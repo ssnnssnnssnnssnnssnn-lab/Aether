@@ -616,6 +616,77 @@ pub fn seed(store: &mut crate::store::Store) {
         "edited the hover bar - reply jump and the three-dot menu are in",
         1,
     );
+    // Active poll fixture (official default layout: question, answers,
+    // duration / "N votes ∙ 2d left" footer, vote + show-results actions).
+    // Votes from other members are seeded so casting a vote immediately shows
+    // percentages and the checked/selected answer treatment.
+    let poll_now = Utc::now();
+    let poll_answers = [
+        ("Voice channels", 4u32, Some("🎙️")),
+        ("Polls & events", 7, Some("📊")),
+        ("Better theming", 2, None),
+        ("Mobile companion", 1, None),
+    ];
+    let poll_media_answers: Vec<PollAnswer> = poll_answers
+        .iter()
+        .enumerate()
+        .map(|(i, (text, _, emoji))| PollAnswer {
+            answer_id: (i + 1) as u32,
+            poll_media: PollMedia {
+                text: Some((*text).into()),
+                emoji: emoji.map(|e| PollEmoji {
+                    id: None,
+                    name: Some(e.into()),
+                    animated: false,
+                }),
+                ..Default::default()
+            },
+        })
+        .collect();
+    let poll_reactions: Vec<Reaction> = poll_answers
+        .iter()
+        .enumerate()
+        .map(|(i, (_, count, _))| Reaction {
+            count: 0,
+            me: false,
+            emoji: ReactionEmoji {
+                id: Some((i + 1) as u64),
+                name: Some(String::new()),
+                animated: false,
+            },
+            count_details: Some(ReactionCountDetails {
+                burst: 0,
+                normal: 0,
+                vote: Some(*count),
+            }),
+            me_vote: Some(false),
+        })
+        .collect();
+    let poll_msg = Message {
+        id: 950_000_000_000_010_001,
+        channel_id: GENERAL,
+        author: nyx.clone(),
+        content: String::new(),
+        timestamp: poll_now - chrono::Duration::seconds(25),
+        poll: Some(Poll {
+            question: PollMedia {
+                text: Some("What should we focus on next?".into()),
+                ..Default::default()
+            },
+            answers: poll_media_answers,
+            expiry: Some(poll_now + chrono::Duration::hours(54)),
+            allow_multiselect: false,
+            layout_type: Poll::LAYOUT_DEFAULT,
+            results: None,
+        }),
+        reactions: poll_reactions,
+        ..Default::default()
+    };
+    store
+        .messages
+        .entry(GENERAL)
+        .or_default()
+        .push(poll_msg);
     // Group DM conversations (composite PFPs, recipient-based / custom names).
     msg(store, &kira, GROUP_DM, "hey both — did you see the new group chat layout?", 34);
     msg(store, &mika, GROUP_DM, "yes! the composite avatars make it way easier to tell groups apart", 32);
@@ -785,6 +856,7 @@ pub fn seed(store: &mut crate::store::Store) {
                             name: Some("👍".into()),
                             animated: false,
                         },
+                        ..Default::default()
                     },
                     aether_models::Reaction {
                         count: 1,
@@ -794,6 +866,7 @@ pub fn seed(store: &mut crate::store::Store) {
                             name: Some("🔥".into()),
                             animated: false,
                         },
+                        ..Default::default()
                     },
                 ];
             }
@@ -806,6 +879,7 @@ pub fn seed(store: &mut crate::store::Store) {
                         name: Some("💯".into()),
                         animated: false,
                     },
+                    ..Default::default()
                 }];
             }
             // Reactions on a visible recent message so demo mode exercises
@@ -818,10 +892,10 @@ pub fn seed(store: &mut crate::store::Store) {
                     animated: false,
                 };
                 m.reactions = vec![
-                    Reaction { count: 4, me: true, emoji: emoji("👍", None) },
-                    Reaction { count: 2, me: false, emoji: emoji("😂", None) },
-                    Reaction { count: 1, me: false, emoji: emoji("🎉", None) },
-                    Reaction { count: 3, me: false, emoji: emoji("shipit", Some(950_000_000_000_000_777)) },
+                    Reaction { count: 4, me: true, emoji: emoji("👍", None), ..Default::default() },
+                    Reaction { count: 2, me: false, emoji: emoji("😂", None), ..Default::default() },
+                    Reaction { count: 1, me: false, emoji: emoji("🎉", None), ..Default::default() },
+                    Reaction { count: 3, me: false, emoji: emoji("shipit", Some(950_000_000_000_000_777)), ..Default::default() },
                 ];
             }
         }

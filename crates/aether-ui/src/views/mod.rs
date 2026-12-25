@@ -12,6 +12,7 @@ pub mod loading;
 pub mod login;
 pub mod member_list;
 pub mod new_thread;
+pub mod poll;
 pub mod popout;
 pub mod profile_blocks;
 pub mod profile_info;

@@ -1720,6 +1720,15 @@ fn message_row(
                 }
                 ui.add_space(2.0);
             }
+            // Poll card (official default layout): question, prompt, answers
+            // with vote/share controls and footer. Poll messages carry
+            // `reactions` as vote records, so they are not shown as reaction
+            // pills below.
+            if let Some(poll) = &m.poll {
+                ui.add_space(4.0);
+                crate::views::poll::show_message(app, ui, m, poll, content_w);
+                ui.add_space(2.0);
+            }
             // Thread starter card: shown on the message a thread was started
             // from (`message.thread`), like Discord's "Thread · N replies" pill.
             if let Some(th) = m.thread.as_deref() {
@@ -1929,7 +1938,7 @@ fn message_row(
     // extra lines instead of silently dropping pills, with an "Add Reaction"
     // button at the end while the row is hovered.
     let mut bottom = content_rect.bottom();
-    if !m.reactions.is_empty() {
+    if !m.reactions.is_empty() && m.poll.is_none() {
         const PILL_H: f32 = 24.0;
         const PILL_GAP: f32 = 6.0;
         const LINE_GAP: f32 = 4.0;
@@ -2440,12 +2449,27 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     if attach_resp.hovered() {
         ui.painter().circle_filled(attach.center(), 13.0, theme::c(0x44474e));
     }
-    draw(ui.painter(), Icon::Attach, attach.shrink(4.0), theme::TEXT_MUTED, 2.0);
-    if attach_resp.clicked() {
-        app.store.push_toast(
-            aether_net::ToastKind::Info,
-            "File attachments are not supported in this build",
-        );
+    let attach_active = matches!(app.store.popout, Some(Popout::AttachMenu { .. }));
+    draw(
+        ui.painter(),
+        Icon::Attach,
+        attach.shrink(4.0),
+        if attach_active || attach_resp.hovered() {
+            theme::TEXT_BRIGHT
+        } else {
+            theme::TEXT_MUTED
+        },
+        2.0,
+    );
+    let attach_clicked = attach_resp.clicked();
+    let _ = attach_resp.on_hover_text("Create Poll / Upload a File");
+    if attach_clicked {
+        let at = Pos2::new(box_rect.left() + 4.0, box_rect.top() - 88.0);
+        app.store.popout = if matches!(app.store.popout, Some(Popout::AttachMenu { .. })) {
+            None
+        } else {
+            Some(Popout::AttachMenu { at })
+        };
     }
 
     // sticker + gif + emoji buttons (right)

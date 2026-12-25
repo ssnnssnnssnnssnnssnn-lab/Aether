@@ -31,6 +31,7 @@ where
     }
     Ok(match Raw::deserialize(deserializer)? {
         Raw::Num(n) => Some(n),
+        Raw::Str(s) if s.trim().is_empty() => None,
         Raw::Str(s) => Some(s.parse::<u64>().map_err(serde::de::Error::custom)?),
         Raw::Null => None,
     })

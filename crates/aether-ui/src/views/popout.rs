@@ -27,6 +27,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             message_id,
             at,
         }) => message_menu(app, ctx, channel_id, message_id, at),
+        Some(Popout::AttachMenu { at }) => attach_menu(app, ctx, at),
         None => {}
     }
 }
@@ -162,6 +163,77 @@ enum MsgMenuEntry {
 /// 698700, module 194085 -> module 340579). Order mirrors the official menu
 /// groups: quick reaction emoji row, reaction/edit/reply/thread actions,
 /// clipboard/pin/unread/link actions, and Delete in the danger group.
+/// Composer "+" menu (official `ChannelAttachButton` action list): Upload a
+/// File and Create Poll (with the official PollsIcon).
+fn attach_menu(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
+    let entries: [(&str, Icon, bool); 2] = [
+        ("Upload a File", Icon::Named("file_up"), false),
+        ("Create Poll", Icon::Poll, true),
+    ];
+    let w = 240.0;
+    let pad = 8.0;
+    let row_h = 32.0;
+    let h = pad * 2.0 + row_h * entries.len() as f32;
+    let pos = clamp_to_screen(ctx, at, w, h);
+    let panel = Rect::from_min_size(pos, Vec2::new(w, h));
+    let default_fg = theme::c(0xc5c6ca);
+    egui::Area::new(Id::new("attach-menu"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(pos)
+        .show(ctx, |ui| {
+            if click_away(ctx, ui, panel) {
+                app.store.popout = None;
+            }
+            super::user_panel::draw_menu_panel(ui.painter(), panel);
+            let mut y = panel.top() + pad;
+            for (idx, (label, icon, _is_poll)) in entries.iter().enumerate() {
+                let row = Rect::from_min_size(
+                    Pos2::new(panel.left() + pad, y),
+                    Vec2::new(panel.width() - pad * 2.0, row_h),
+                );
+                y += row_h;
+                let resp = ui
+                    .interact(row, Id::new("attach-menu-item").with(idx), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.hovered() {
+                    theme::round_rect(ui.painter(), row, 4.0, theme::rgba(0x97979f, 31));
+                }
+                draw(
+                    ui.painter(),
+                    *icon,
+                    Rect::from_center_size(
+                        Pos2::new(row.left() + 18.0, row.center().y),
+                        Vec2::splat(18.0),
+                    ),
+                    if resp.hovered() { Color32::WHITE } else { default_fg },
+                    1.6,
+                );
+                ui.painter().text(
+                    Pos2::new(row.left() + 38.0, row.center().y),
+                    Align2::LEFT_CENTER,
+                    *label,
+                    FontId::proportional(14.0),
+                    if resp.hovered() { Color32::WHITE } else { default_fg },
+                );
+                if resp.clicked() {
+                    if *label == "Create Poll" {
+                        if let Some(cid) = app.store.selected_channel {
+                            super::poll::open_composer(app, cid);
+                        } else {
+                            app.store.popout = None;
+                        }
+                    } else {
+                        app.store.popout = None;
+                        app.store.push_toast(
+                            aether_net::ToastKind::Info,
+                            "File attachments are not supported in this build",
+                        );
+                    }
+                }
+            }
+        });
+}
+
 fn message_menu(
     app: &mut AetherApp,
     ctx: &egui::Context,

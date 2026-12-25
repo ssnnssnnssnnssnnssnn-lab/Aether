@@ -92,6 +92,21 @@ pub enum Popout {
         message_id: u64,
         at: egui::Pos2,
     },
+    /// Composer "+" attachment menu (official ChannelAttachButton menu:
+    /// Upload a File / Create Poll, ...).
+    AttachMenu { at: egui::Pos2 },
+}
+
+/// Per-message poll interaction state (local selection, results view,
+/// submitting flag and the previous vote used to roll back a failed request).
+#[derive(Clone, Default)]
+pub struct PollUiState {
+    pub selected: Vec<u32>,
+    pub editing: bool,
+    pub show_results: bool,
+    pub submitting: bool,
+    pub previous_vote: Option<Vec<u32>>,
+    pub error: Option<String>,
 }
 
 /// In-progress edit of an existing message. The composer shows `draft` and
@@ -170,6 +185,13 @@ impl PendingDelete {
             m.content.replace('\n', " ")
         } else if let Some(st) = m.sticker_items.first() {
             format!("[Sticker] {}", st.name)
+        } else if let Some(poll) = &m.poll {
+            let q = poll.question_text().trim();
+            if q.is_empty() {
+                "[Poll]".to_string()
+            } else {
+                format!("[Poll] {q}")
+            }
         } else if let Some(a) = m.attachments.first() {
             format!("[Attachment] {}", a.filename)
         } else {
@@ -304,6 +326,10 @@ pub struct Store {
     pub collapsed_categories: HashSet<u64>,
     pub spoilers_revealed: HashSet<u64>,
     pub drafts: HashMap<u64, String>,
+    /// Poll interaction state keyed by message id.
+    pub poll_states: HashMap<u64, PollUiState>,
+    /// "Create a Poll" composer modal state.
+    pub poll_composer: Option<crate::views::poll::PollComposer>,
     pub self_mute: bool,
     pub self_deaf: bool,
     /// Our own selected presence status (gateway op 3). Unlike the presence
@@ -409,6 +435,8 @@ impl Default for Store {
             collapsed_categories: HashSet::new(),
             spoilers_revealed: HashSet::new(),
             drafts: HashMap::new(),
+            poll_states: HashMap::new(),
+            poll_composer: None,
             self_mute: false,
             self_deaf: false,
             my_status: PresenceStatus::Online,
@@ -1125,7 +1153,9 @@ impl Store {
     }
 
     /// Apply a gateway reaction event (MESSAGE_REACTION_ADD/REMOVE/…) to a
-    /// cached message's reaction list.
+    /// cached message's reaction list. Poll vote reactions (emoji id equals a
+    /// poll answer id) update `count_details.vote` / `me_vote` instead of the
+    /// normal reaction count.
     pub fn apply_reaction_event(
         &mut self,
         channel_id: u64,
@@ -1143,11 +1173,45 @@ impl Store {
         };
         let key = emoji.key();
         let me_id = self.me.as_ref().map(|m| m.id);
+        let poll_vote = msg.poll.as_ref().is_some_and(|p| {
+            emoji.id.is_some_and(|id| p.answers.iter().any(|a| a.answer_id as u64 == id))
+        });
         match action {
             ReactionAction::RemoveAll => msg.reactions.clear(),
             ReactionAction::RemoveEmoji => msg.reactions.retain(|r| r.emoji.key() != key),
             ReactionAction::Add => {
                 let mine = user_id.is_some() && user_id == me_id;
+                if poll_vote {
+                    let answer = emoji.id.unwrap_or(0);
+                    if let Some(r) = msg
+                        .reactions
+                        .iter_mut()
+                        .find(|r| r.emoji.id == Some(answer))
+                    {
+                        if mine && r.did_vote() {
+                            return;
+                        }
+                        let cd = r.count_details.get_or_insert_with(Default::default);
+                        cd.vote = Some(cd.vote.unwrap_or(0) + 1);
+                        if mine {
+                            r.me_vote = Some(true);
+                            r.me = true;
+                        }
+                    } else {
+                        msg.reactions.push(Reaction {
+                            count: 0,
+                            me: mine,
+                            emoji: emoji.clone(),
+                            count_details: Some(aether_models::ReactionCountDetails {
+                                burst: 0,
+                                normal: 0,
+                                vote: Some(1),
+                            }),
+                            me_vote: Some(mine),
+                        });
+                    }
+                    return;
+                }
                 if let Some(r) = msg.reactions.iter_mut().find(|r| r.emoji.key() == key) {
                     if !(mine && r.me) {
                         r.count += 1;
@@ -1160,11 +1224,37 @@ impl Store {
                         count: 1,
                         me: mine,
                         emoji: emoji.clone(),
+                        ..Default::default()
                     });
                 }
             }
             ReactionAction::Remove => {
                 let mine = user_id.is_some() && user_id == me_id;
+                if poll_vote {
+                    let answer = emoji.id.unwrap_or(0);
+                    let mut remove_row = false;
+                    if let Some(r) = msg
+                        .reactions
+                        .iter_mut()
+                        .find(|r| r.emoji.id == Some(answer))
+                    {
+                        if mine && !r.did_vote() {
+                            return;
+                        }
+                        let cd = r.count_details.get_or_insert_with(Default::default);
+                        let next = cd.vote.unwrap_or(0).saturating_sub(1);
+                        cd.vote = Some(next);
+                        if mine {
+                            r.me_vote = Some(false);
+                            r.me = false;
+                        }
+                        remove_row = next == 0 && cd.normal == 0 && cd.burst == 0;
+                    }
+                    if remove_row {
+                        msg.reactions.retain(|x| x.emoji.id != Some(answer));
+                    }
+                    return;
+                }
                 if let Some(r) = msg.reactions.iter_mut().find(|r| r.emoji.key() == key) {
                     r.count = r.count.saturating_sub(1);
                     if mine {
@@ -1176,6 +1266,62 @@ impl Store {
                 }
             }
         }
+    }
+
+    /// Apply a `MESSAGE_POLL_VOTE_ADD_MANY` snapshot: replace vote totals for
+    /// the listed poll answers.
+    pub fn apply_poll_votes_synced(
+        &mut self,
+        channel_id: u64,
+        message_id: u64,
+        votes: &[(u32, u32, bool)],
+    ) {
+        let Some(msg) = self
+            .messages
+            .get_mut(&channel_id)
+            .and_then(|l| l.iter_mut().find(|m| m.id == message_id))
+        else {
+            return;
+        };
+        if msg.poll.is_none() {
+            return;
+        }
+        for &(answer_id, count, me) in votes {
+            if let Some(r) = msg
+                .reactions
+                .iter_mut()
+                .find(|r| r.emoji.id == Some(answer_id as u64))
+            {
+                let cd = r.count_details.get_or_insert_with(Default::default);
+                cd.vote = Some(count);
+                r.me_vote = Some(me);
+                r.me = me;
+            } else if count > 0 {
+                msg.reactions.push(Reaction {
+                    count: 0,
+                    me,
+                    emoji: ReactionEmoji {
+                        id: Some(answer_id as u64),
+                        name: Some(String::new()),
+                        animated: false,
+                    },
+                    count_details: Some(aether_models::ReactionCountDetails {
+                        burst: 0,
+                        normal: 0,
+                        vote: Some(count),
+                    }),
+                    me_vote: Some(me),
+                });
+            }
+        }
+        msg.reactions.retain(|r| {
+            r.emoji.id.is_none_or(|id| {
+                msg.poll
+                    .as_ref()
+                    .is_none_or(|p| !p.answers.iter().any(|a| a.answer_id as u64 == id))
+            }) || r.count_details.as_ref().and_then(|c| c.vote).unwrap_or(0) > 0
+                || r.count_details.as_ref().is_some_and(|c| c.normal > 0 || c.burst > 0)
+        });
     }
 
     /// Effective guild-level permissions for `user_id` (owner / Administrator
@@ -1297,7 +1443,7 @@ impl Store {
         let Some(me) = self.me.as_ref() else {
             return false;
         };
-        me.id == m.author.id && m.is_normal()
+        me.id == m.author.id && m.is_normal() && m.poll.is_none()
     }
 
     /// Whether a "Create Thread" action is available for `m` (guild channel,
@@ -1382,6 +1528,7 @@ impl Store {
         if self.flash_message.is_some_and(|(id, _)| id == message_id) {
             self.flash_message = None;
         }
+        self.poll_states.remove(&message_id);
         if let Some(list) = self.pins.get_mut(&channel_id) {
             list.retain(|m| m.id != message_id);
         }
@@ -2100,6 +2247,89 @@ mod tests {
         assert!(reaction_key_matches(&heart, "❤️"));
         assert!(!reaction_key_matches(&custom, "party:43"));
         assert!(reaction_key_matches(&custom, "party:42"));
+    }
+
+    #[test]
+    fn poll_vote_reactions_update_vote_details_idempotently() {
+        use aether_models::{Poll, PollAnswer, Reaction, ReactionCountDetails, ReactionEmoji};
+        let mut s = Store::default();
+        s.me = Some(User {
+            id: 10,
+            username: "me".into(),
+            ..Default::default()
+        });
+        let poll = Poll {
+            question: aether_models::PollMedia {
+                text: Some("Q".into()),
+                ..Default::default()
+            },
+            answers: vec![
+                PollAnswer {
+                    answer_id: 1,
+                    ..Default::default()
+                },
+                PollAnswer {
+                    answer_id: 2,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        s.messages.insert(
+            5,
+            vec![Message {
+                id: 77,
+                channel_id: 5,
+                poll: Some(poll),
+                reactions: vec![Reaction {
+                    count: 0,
+                    me: false,
+                    emoji: ReactionEmoji {
+                        id: Some(1),
+                        name: Some(String::new()),
+                        animated: false,
+                    },
+                    count_details: Some(ReactionCountDetails {
+                        burst: 0,
+                        normal: 0,
+                        vote: Some(2),
+                    }),
+                    me_vote: Some(false),
+                }],
+                ..Default::default()
+            }],
+        );
+        let emoji = |id: u64| ReactionEmoji {
+            id: Some(id),
+            name: Some(String::new()),
+            animated: false,
+        };
+        let vote = |s: &Store, id: u64| {
+            s.messages[&5][0]
+                .reactions
+                .iter()
+                .find(|r| r.emoji.id == Some(id))
+                .map(|r| (r.vote_count(), r.did_vote()))
+                .unwrap_or((0, false))
+        };
+        // Our optimistic add is idempotent with the gateway echo.
+        s.apply_reaction_event(5, 77, &emoji(1), Some(10), ReactionAction::Add);
+        assert_eq!(vote(&s, 1), (3, true));
+        s.apply_reaction_event(5, 77, &emoji(1), Some(10), ReactionAction::Add);
+        assert_eq!(vote(&s, 1), (3, true));
+        // Other users' votes move the count without touching `me_vote`.
+        s.apply_reaction_event(5, 77, &emoji(1), Some(33), ReactionAction::Add);
+        assert_eq!(vote(&s, 1), (4, true));
+        s.apply_reaction_event(5, 77, &emoji(1), Some(10), ReactionAction::Remove);
+        assert_eq!(vote(&s, 1), (3, false));
+        s.apply_reaction_event(5, 77, &emoji(1), Some(10), ReactionAction::Remove);
+        assert_eq!(vote(&s, 1), (3, false));
+        s.apply_reaction_event(5, 77, &emoji(1), Some(33), ReactionAction::Remove);
+        assert_eq!(vote(&s, 1), (2, false));
+
+        s.apply_poll_votes_synced(5, 77, &[(1, 5, true), (2, 2, false)]);
+        assert_eq!(vote(&s, 1), (5, true));
+        assert_eq!(vote(&s, 2), (2, false));
     }
 
     #[test]

@@ -268,6 +268,61 @@ fn handle_command(
             });
         }
 
+        Command::SendPoll {
+            channel_id,
+            question,
+            answers,
+            allow_multiselect,
+            duration,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                match rest
+                    .send_poll(
+                        channel_id,
+                        &question,
+                        &answers,
+                        allow_multiselect,
+                        duration,
+                    )
+                    .await
+                {
+                    Ok(m) => {
+                        let _ = ev.send(UiEvent::MessageCreated(m));
+                        let _ = ev.send(UiEvent::PollSendResult { result: Ok(()) });
+                    }
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::PollSendResult {
+                            result: Err(e.clone()),
+                        });
+                    }
+                }
+            });
+        }
+
+        Command::VotePoll {
+            channel_id,
+            message_id,
+            answer_ids,
+        } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                let result = rest
+                    .set_poll_vote(channel_id, message_id, &answer_ids)
+                    .await;
+                if let Err(e) = &result {
+                    tracing::warn!("poll vote failed: {e}");
+                }
+                let _ = ev.send(UiEvent::PollVoteResult {
+                    channel_id,
+                    message_id,
+                    result,
+                });
+            });
+        }
+
         Command::ToggleReaction { channel_id, message_id, emoji, add } => {
             let rest = rest.clone();
             let ev = ev.clone();

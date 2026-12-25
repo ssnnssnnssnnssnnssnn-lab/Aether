@@ -159,8 +159,24 @@ pub enum UiEvent {
         result: Result<Vec<GifItem>, String>,
     },
     /// Result of `POST /auth/forgot` from the login screen's
-    /// "Forgot your password?" link.
-    ForgotPasswordResult(Result<(), String>),
+    /// "Forgot your password?" link. Discord chooses between a password-reset
+    /// email and a one-time login link (`method` in the response body).
+    ForgotPasswordResult(Result<ForgotPasswordMethod, String>),
+    /// Result of `PUT /channels/{cid}/polls/{mid}/answers/@me`.
+    PollVoteResult {
+        channel_id: u64,
+        message_id: u64,
+        result: Result<(), String>,
+    },
+    /// Result of creating a poll message (`POST /channels/{cid}/messages`).
+    PollSendResult { result: Result<(), String> },
+    /// Gateway `MESSAGE_POLL_VOTE_ADD_MANY`: updated vote totals per answer.
+    /// Each tuple is `(answer_id, vote_count, me_voted)`.
+    PollVotesSynced {
+        channel_id: u64,
+        message_id: u64,
+        votes: Vec<(u32, u32, bool)>,
+    },
     OpenLink { url: String },
     Toast {
         kind: ToastKind,
@@ -197,6 +213,14 @@ pub enum UiEvent {
     DataHarvestUpdated {
         result: Result<aether_models::HarvestStatus, String>,
     },
+}
+
+/// Which email Discord sent from `POST /auth/forgot` (official enum
+/// `511815::D`: `one_time_login` / `password_reset`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForgotPasswordMethod {
+    OneTimeLogin,
+    PasswordReset,
 }
 
 /// Which account field an [`UiEvent::AccountUpdated`] response belongs to.
@@ -299,6 +323,14 @@ pub struct PageAnswer {
     pub base64: bool,
 }
 
+/// One answer row from the Create a Poll modal. `emoji` is the unicode emoji
+/// picked for the answer (optional), sent as `poll_media.emoji.name`.
+#[derive(Clone, Debug)]
+pub struct PollDraftAnswer {
+    pub text: String,
+    pub emoji: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
     LoginEmail { login: String, password: String },
@@ -319,6 +351,21 @@ pub enum Command {
         content: String,
         /// Message being replied to (adds `message_reference`).
         reply_to: Option<u64>,
+    },
+    /// Create a poll message (`POST /channels/{cid}/messages` with `poll`).
+    /// `duration` is hours: 1, 4, 8, 24, 72, 168 or 336.
+    SendPoll {
+        channel_id: u64,
+        question: String,
+        answers: Vec<PollDraftAnswer>,
+        allow_multiselect: bool,
+        duration: u32,
+    },
+    /// Submit/replace our poll vote (`PUT /channels/{cid}/polls/{mid}/answers/@me`).
+    VotePoll {
+        channel_id: u64,
+        message_id: u64,
+        answer_ids: Vec<u32>,
     },
     ToggleReaction {
         channel_id: u64,

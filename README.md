@@ -35,6 +35,10 @@ login page (it is preinstalled on Windows 11 and most Windows 10 systems).
 - **Messaging**: replies, mentions, threads, pinned messages, message search,
   reactions, spoiler reveals, markdown, message delete flow, group DMs, and
   image/GIF attachments rendered inline.
+- **Polls**: official Create a Poll modal (question, answers with optional
+  emoji, multiple answers, duration), poll cards with radio/checkbox voting,
+  live results, Remove Vote / Show results, optimistic updates and gateway
+  vote sync, plus the official PollsIcon in the composer "+" menu.
 - **Emoji, stickers and GIFs**: full default emoji picker with search, custom
   guild emoji tokens, default and custom stickers (PNG, APNG, GIF, Lottie) and
   a Klipy GIF picker.
