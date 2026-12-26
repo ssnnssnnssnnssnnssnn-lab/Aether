@@ -19,8 +19,11 @@ use crate::app::AetherApp;
 use crate::icons::{draw, Icon};
 use crate::theme;
 
-pub const W: f32 = 72.0;
-const ICON: f32 = 48.0;
+// Official build 698700 defaults (CSS vars from module 419070 + 952007):
+// `--custom-guild-list-width = --guildbar-avatar-size (44) +
+// --custom-guild-list-padding (16) * 2 = 76px`.
+pub const W: f32 = 76.0;
+const ICON: f32 = 44.0;
 const GAP: f32 = 8.0;
 const RADIUS: f32 = 16.0;
 const ADD_SERVER_KEY: u64 = u64::MAX;
@@ -145,10 +148,17 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
     }
 
     // ── Layout constants inside the scroll content ───────────────────────
-    // Home 12..60, optional "Read All" 68..96, divider, guilds from 112 (or
-    // 80 without Read All), then Add Server / Explore at the end.
-    let readall_rel = 68.0f32;
-    let divider_rel = if any_unread_or_mention { 100.0 } else { 68.0 };
+    // Official `.scroller_5dqHTG` has 4px top padding on Windows; each guild
+    // button is 44px with an 8px gap. Home 4..48, optional "Read All" 56..84,
+    // divider, guilds from 100 (or 68 without Read All), then Add Server /
+    // Explore at the end.
+    const TOP_PAD: f32 = 4.0;
+    let readall_rel = TOP_PAD + ICON + GAP;
+    let divider_rel = if any_unread_or_mention {
+        readall_rel + 28.0 + 4.0
+    } else {
+        TOP_PAD + ICON + GAP
+    };
     let guilds_rel = divider_rel + 12.0;
     let guild_count = rows.len() - 3; // home + add + explore
     let add_rel = guilds_rel + guild_count as f32 * (ICON + GAP) + 8.0;
@@ -184,7 +194,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
             let origin = content.min;
             let clip = ui.clip_rect();
 
-            let home_top = origin.y + 12.0;
+            let home_top = origin.y + TOP_PAD;
             let readall_top = origin.y + readall_rel;
             let divider_y = origin.y + divider_rel;
             let guilds_top = origin.y + guilds_rel;
@@ -235,7 +245,8 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                 } else {
                     theme::c(0x313338)
                 };
-                let logo = home_rect.shrink(11.0);
+                // Official `.homeIcon_1IyMuq { 28px x 20px }`.
+                let logo = Rect::from_center_size(home_rect.center(), Vec2::new(28.0, 20.0));
                 let _ = bg;
                 draw(&painter, Icon::Discord, logo, Color32::WHITE, 1.5);
             }
@@ -298,7 +309,10 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                     continue;
                 }
                 if let RowIcon::Glyph { icon, fg } = &row.icon {
-                    draw(ui.painter(), *icon, rect.shrink(10.0), *fg, 2.0);
+                    // Official `.circleIcon_g8YUxD { 20px x 20px }` inside the
+                    // 44px guildbar avatar button.
+                    let glyph = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
+                    draw(ui.painter(), *icon, glyph, *fg, 2.0);
                 }
             }
 

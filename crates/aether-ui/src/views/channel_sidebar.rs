@@ -9,8 +9,12 @@ use crate::store::ChannelGroup;
 use crate::textures::{avatar, group_avatar, StatusIcon};
 use crate::theme;
 
-pub const W: f32 = 240.0;
-const HEADER_H: f32 = 48.0;
+// Official build 698700 defaults: the sidebar wrapper is
+// `--custom-guild-sidebar-width: 375px` (JS fallback in module 419070), the
+// guild list is 76px and `.sidebarList` reserves 1px for its leading border:
+// 375 - 76 = 299px. Header height is `--custom-channel-header-height: 49px`.
+pub const W: f32 = 299.0;
+pub const HEADER_H: f32 = 49.0;
 const ROW_H: f32 = 32.0;
 
 pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
@@ -65,8 +69,10 @@ fn header_guild(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
 }
 
 fn header_home(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
-    let inner = rect.shrink2(Vec2::new(10.0, 8.0));
-    theme::round_rect(ui.painter(), inner, 4.0, theme::INPUT_BG);
+    // Official `.guildSidebarHeader`: 49px tall, padding var(--space-xs)
+    // var(--space-md) = 10px vertical / 20px horizontal in the cozy density.
+    let inner = rect.shrink2(Vec2::new(20.0, 10.0));
+    theme::round_rect(ui.painter(), inner, 8.0, theme::INPUT_BG);
     let icon_r = Rect::from_min_size(
         Pos2::new(inner.left() + 8.0, inner.center().y - 8.0),
         Vec2::splat(16.0),

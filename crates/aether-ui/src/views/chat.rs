@@ -1,4 +1,4 @@
-//! Main chat area: 48px channel header, virtualized message feed with
+//! Main chat area: 49px channel header, virtualized message feed with
 //! author grouping / date dividers / markdown, typing indicator, and the
 //! rounded composer with attach / GIF / emoji buttons.
 
@@ -15,9 +15,10 @@ use crate::textures::{avatar, group_avatar};
 use aether_models::{Message, Reaction};
 use chrono::{DateTime, Local};
 
-pub const HEADER_H: f32 = 48.0;
-/// Composer block: 2px gap above the 44px input box + 10px below it.
-pub const COMPOSER_H: f32 = 56.0;
+pub const HEADER_H: f32 = 49.0;
+/// Composer block: official build 698700 `--custom-channel-textarea-text-area-height: 56px`
+/// input box + `--custom-chat-input-margin-bottom: var(--space-xs)` (10px in cozy density).
+pub const COMPOSER_H: f32 = 66.0;
 pub(crate) const MAX_RENDERED: usize = 160;
 
 /// Height (px) of the official message jump/flash animation: CSS
@@ -1936,9 +1937,16 @@ fn message_row(
     // Reactions row under the content: Discord-style pills (rounded #2b2d31,
     // hover #35373c, "me" = blurple tint + 1px blurple border), wrapping onto
     // extra lines instead of silently dropping pills, with an "Add Reaction"
-    // button at the end while the row is hovered.
+    // button at the end while the row is hovered. Poll messages keep their
+    // vote records in `reactions` too, but those are rendered by the poll card
+    // — only real emoji reactions belong in this row.
     let mut bottom = content_rect.bottom();
-    if !m.reactions.is_empty() && m.poll.is_none() {
+    let visible_reactions: Vec<&aether_models::Reaction> = m
+        .reactions
+        .iter()
+        .filter(|r| !crate::views::poll::is_poll_vote_reaction(m, &r.emoji))
+        .collect();
+    if !visible_reactions.is_empty() {
         const PILL_H: f32 = 24.0;
         const PILL_GAP: f32 = 6.0;
         const LINE_GAP: f32 = 4.0;
@@ -1953,7 +1961,7 @@ fn message_row(
         let mut layout: Vec<(usize, Rect, f32, bool)> = Vec::new();
         let mut x = rx;
         let mut y = ry;
-        for (i, reaction) in m.reactions.iter().enumerate() {
+        for (i, reaction) in visible_reactions.iter().enumerate() {
             let (emoji_w, has_image) = reaction_emoji_metrics(app, ui.painter(), reaction);
             let count_text = reaction.count.to_string();
             let count_w = theme::measure(
@@ -2017,7 +2025,7 @@ fn message_row(
 
         // Second pass: paint the pills and register their interactions.
         for (i, pill, emoji_w, has_image) in &layout {
-            let reaction = &m.reactions[*i];
+            let reaction = visible_reactions[*i];
             let resp = ui.interact(
                 *pill,
                 Id::new("reaction").with(m.id).with(reaction.emoji.key()),
@@ -2333,12 +2341,20 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
         .is_some_and(|e| e.channel_id == channel_id);
     let extra = if reply_target.is_some() || editing { 24.0 } else { 0.0 };
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, COMPOSER_H + extra), Sense::hover());
+    // Official `.form_z_gUBg` uses `padding-inline: min(--space-xs, 8px)` = 8px
+    // and the 56px bordered channel textarea, leaving 10px below it.
     let box_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 16.0, rect.top() + 2.0),
-        Vec2::new(width - 32.0, 44.0 + extra),
+        Pos2::new(rect.left() + 8.0, rect.top()),
+        Vec2::new(width - 16.0, 56.0 + extra),
     );
-    let row_cy = box_rect.bottom() - 22.0;
+    let row_cy = box_rect.center().y;
     theme::round_rect(ui.painter(), box_rect, 8.0, theme::COMPOSER_BG);
+    ui.painter().rect_stroke(
+        box_rect,
+        8.0,
+        egui::Stroke::new(1.0_f32, theme::rgba(0xffffff, 18)),
+        egui::StrokeKind::Inside,
+    );
 
     // Edit bar (above the input, inside the composer) when editing a message.
     if editing {
@@ -2472,18 +2488,19 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
         };
     }
 
-    // sticker + gif + emoji buttons (right)
+    // Sticker / GIF / emoji buttons (right): official `.buttons_2x8-Qn` is a
+    // 56px-tall 32px-button row with 8px gaps and 6px trailing margin.
     let sticker_r = Rect::from_center_size(
-        Pos2::new(box_rect.right() - 90.0, row_cy),
-        Vec2::splat(26.0),
+        Pos2::new(box_rect.right() - 102.0, row_cy),
+        Vec2::splat(32.0),
     );
     let gif_r = Rect::from_center_size(
-        Pos2::new(box_rect.right() - 58.0, row_cy),
-        Vec2::splat(26.0),
+        Pos2::new(box_rect.right() - 62.0, row_cy),
+        Vec2::splat(32.0),
     );
     let emoji_r = Rect::from_center_size(
-        Pos2::new(box_rect.right() - 26.0, row_cy),
-        Vec2::splat(26.0),
+        Pos2::new(box_rect.right() - 22.0, row_cy),
+        Vec2::splat(32.0),
     );
     for (id, icon, r) in [
         ("sticker-btn", Icon::Sticker, sticker_r),
@@ -2497,12 +2514,12 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             || (id == "gif-btn" && matches!(app.store.popout, Some(Popout::GifPicker { .. })))
             || (id == "emoji-btn" && matches!(app.store.popout, Some(Popout::EmojiPicker { .. })));
         if resp.hovered() || active {
-            ui.painter().circle_filled(r.center(), 12.0, theme::c(0x44474e));
+            theme::round_rect(ui.painter(), r, 8.0, theme::c(0x44474e));
         }
         draw(
             ui.painter(),
             icon,
-            r.shrink(4.0),
+            r.shrink(6.0),
             if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
             2.0,
         );
@@ -3385,6 +3402,20 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
 mod tests {
     use super::*;
     use aether_models::{Attachment, Embed, EmbedImage};
+
+    #[test]
+    fn main_layout_constants_match_official_build_698700() {
+        // REA analysis of Discord 1.0.9275 `_app.asar` + web build 698700 CSS:
+        // --custom-channel-header-height:49px,
+        // --custom-channel-textarea-text-area-height:56px,
+        // --custom-chat-input-margin-bottom:var(--space-xs)=10px.
+        assert_eq!(HEADER_H, 49.0);
+        assert_eq!(COMPOSER_H, 66.0);
+        assert_eq!(crate::views::guild_sidebar::W, 76.0);
+        assert_eq!(crate::views::channel_sidebar::W, 299.0);
+        assert_eq!(crate::views::channel_sidebar::HEADER_H, 49.0);
+        assert_eq!(crate::views::member_list::W, 268.0);
+    }
 
     #[test]
     fn hover_bar_matches_official_geometry_and_order() {

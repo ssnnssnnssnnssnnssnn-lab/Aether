@@ -192,6 +192,18 @@ pub fn voted_answer_ids(m: &Message, poll: &Poll) -> Vec<u32> {
         .collect()
 }
 
+/// Poll votes are delivered through the reaction endpoints using an emoji id
+/// equal to the poll answer id. Those synthetic reaction rows belong to the
+/// poll card and must not be rendered as normal emoji reaction pills.
+pub fn is_poll_vote_reaction(m: &Message, emoji: &ReactionEmoji) -> bool {
+    let Some(poll) = m.poll.as_ref() else {
+        return false;
+    };
+    emoji
+        .id
+        .is_some_and(|id| poll.answers.iter().any(|a| a.answer_id as u64 == id))
+}
+
 fn expiry_label(expiry: Option<DateTime<Utc>>, now: DateTime<Utc>) -> Option<String> {
     let expiry = expiry?;
     if expiry <= now {
@@ -2166,6 +2178,48 @@ mod tests {
         assert_eq!(s2.votes, 1);
         assert!(!s2.did_vote);
         assert_eq!(voted_answer_ids(&m, &poll), vec![1]);
+    }
+
+    #[test]
+    fn poll_vote_reactions_are_filtered_from_normal_reaction_pills() {
+        let poll = Poll {
+            question: PollMedia {
+                text: Some("Q".into()),
+                ..Default::default()
+            },
+            answers: vec![PollAnswer {
+                answer_id: 1,
+                poll_media: PollMedia {
+                    text: Some("A".into()),
+                    ..Default::default()
+                },
+            }],
+            ..Default::default()
+        };
+        let mut m = Message {
+            poll: Some(poll),
+            ..Default::default()
+        };
+        let answer_vote = ReactionEmoji {
+            id: Some(1),
+            name: Some(String::new()),
+            animated: false,
+        };
+        let unicode = ReactionEmoji {
+            id: None,
+            name: Some("🔥".into()),
+            animated: false,
+        };
+        let custom = ReactionEmoji {
+            id: Some(1_234_567_890_123_456_789),
+            name: Some("party".into()),
+            animated: false,
+        };
+        assert!(is_poll_vote_reaction(&m, &answer_vote));
+        assert!(!is_poll_vote_reaction(&m, &unicode));
+        assert!(!is_poll_vote_reaction(&m, &custom));
+        m.poll = None;
+        assert!(!is_poll_vote_reaction(&m, &answer_vote));
     }
 
     #[test]

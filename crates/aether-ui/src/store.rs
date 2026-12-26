@@ -1196,9 +1196,7 @@ impl Store {
         };
         let key = emoji.key();
         let me_id = self.me.as_ref().map(|m| m.id);
-        let poll_vote = msg.poll.as_ref().is_some_and(|p| {
-            emoji.id.is_some_and(|id| p.answers.iter().any(|a| a.answer_id as u64 == id))
-        });
+        let poll_vote = crate::views::poll::is_poll_vote_reaction(msg, emoji);
         match action {
             ReactionAction::RemoveAll => msg.reactions.clear(),
             ReactionAction::RemoveEmoji => msg.reactions.retain(|r| r.emoji.key() != key),

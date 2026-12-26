@@ -1,5 +1,6 @@
-//! Right 240px member list: `ONLINE — n` / `OFFLINE — n` sections with
-//! status badges and role-colored names.
+//! Right member list: `ONLINE — n` / `OFFLINE — n` sections with status
+//! badges and role-colored names. Width is the official cozy-density
+//! `--custom-member-list-width: 268px` (build 698700).
 
 use eframe::egui::{self, Align2, Id, Pos2, Rect, Sense, Vec2};
 
@@ -8,7 +9,7 @@ use crate::store::Popout;
 use crate::textures::avatar_with_opacity;
 use crate::theme;
 
-pub const W: f32 = 240.0;
+pub const W: f32 = 268.0;
 const ROW_H: f32 = 42.0;
 
 pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
