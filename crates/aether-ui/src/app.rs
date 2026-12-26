@@ -469,13 +469,25 @@ impl AetherApp {
             app.store.mode = Mode::Splash;
             app.splash = Some(views::splash::SplashState::new());
         } else if views::loading::should_show(start_demo) {
-            app.store.mode = Mode::Loading;
-            app.loading_screen = Some(views::loading::LoadingState::new(&ctx));
+            app.begin_connecting_screen(final_mode);
         }
         app
     }
 
     // ── Commands ────────────────────────────────────────────────────────
+
+    /// Enter the full-window connecting screen toward `next`. When the
+    /// destination is the main client for a live session, keep the screen up
+    /// until gateway READY has populated the user, guilds and DMs.
+    fn begin_connecting_screen(&mut self, next: Mode) {
+        let mut loading = views::loading::LoadingState::new(&self.ctx);
+        if next == Mode::Main && !self.store.demo && self.store.me.is_none() {
+            loading.wait_for_ready();
+        }
+        self.loading_screen = Some(loading);
+        self.loading_next = next;
+        self.store.mode = Mode::Loading;
+    }
 
     pub fn command(&self, cmd: Command) {
         let _ = self.net.tx.send(cmd);
@@ -1904,11 +1916,7 @@ impl AetherApp {
                         // Official post-login transition: show the full-window
                         // connecting screen until gateway READY populates the
                         // client (including after in-app password recovery).
-                        let mut loading = views::loading::LoadingState::new(&self.ctx);
-                        loading.wait_for_ready();
-                        self.loading_screen = Some(loading);
-                        self.loading_next = Mode::Main;
-                        self.store.mode = Mode::Loading;
+                        self.begin_connecting_screen(Mode::Main);
                     } else {
                         self.store.mode = Mode::Main;
                     }
@@ -2974,10 +2982,9 @@ impl eframe::App for AetherApp {
                     self.splash = None;
                     if views::loading::should_show(self.store.demo) {
                         // The main window is now 1400x860: hand off to the
-                        // official full-window boot/connecting overlay first.
-                        self.loading_next = self.splash_next;
-                        self.store.mode = Mode::Loading;
-                        self.loading_screen = Some(views::loading::LoadingState::new(ctx));
+                        // official full-window boot/connecting overlay first,
+                        // waiting for READY when restoring a saved session.
+                        self.begin_connecting_screen(self.splash_next);
                         ctx.request_repaint();
                         return;
                     }

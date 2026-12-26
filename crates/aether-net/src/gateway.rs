@@ -83,9 +83,12 @@ async fn connect_session(
     cancel: &mut watch::Receiver<bool>,
     gw_cmds: &mut mpsc::UnboundedReceiver<Value>,
 ) -> Result<(), String> {
+    let t0 = std::time::Instant::now();
+    tracing::debug!("gateway: connecting to {}", endpoints::GATEWAY_URL);
     let (ws, _) = connect_async(endpoints::GATEWAY_URL)
         .await
         .map_err(|e| format!("gateway connect: {e}"))?;
+    tracing::debug!("gateway: websocket connected in {:?}", t0.elapsed());
     let (mut write, mut read) = ws.split();
     let (out_tx, mut out_rx) = mpsc::channel::<WsMessage>(16);
     let seq = Arc::new(AtomicU64::new(0));
@@ -97,6 +100,7 @@ async fn connect_session(
         .ok_or_else(|| "gateway closed before HELLO".to_string())?
         .map_err(|e| format!("gateway hello: {e}"))?;
     let hello: Value = parse_text(&hello)?;
+    tracing::debug!("gateway: HELLO received in {:?}", t0.elapsed());
     let interval_ms = hello["d"]["heartbeat_interval"].as_u64().unwrap_or(41250);
 
     let hb = tokio::spawn(heartbeat_loop(interval_ms, seq.clone(), out_tx.clone()));
@@ -129,6 +133,7 @@ async fn connect_session(
         .send(WsMessage::text(identify.to_string()))
         .await
         .map_err(|e| format!("gateway identify: {e}"))?;
+    tracing::debug!("gateway: IDENTIFY sent in {:?}", t0.elapsed());
     let _ = ev.send(UiEvent::Gateway(GatewayState::Connected));
 
     // Per-connection session cache (READY guild order + users map).
@@ -233,6 +238,7 @@ async fn handle_frame(
 async fn dispatch(t: &str, d: &Value, ev: &flume::Sender<UiEvent>, state: &mut SessionState) {
     match t {
         "READY" => {
+            tracing::debug!("gateway: READY dispatch received");
             let user: User = serde_json::from_value(d["user"].clone()).unwrap_or_default();
             let auth_session_id_hash = d["auth_session_id_hash"]
                 .as_str()
