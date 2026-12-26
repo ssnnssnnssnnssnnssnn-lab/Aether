@@ -1897,9 +1897,21 @@ impl AetherApp {
                 }
                 LoginEvent::Success => {
                     self.store.login = crate::store::LoginUi::default();
-                    self.store.mode = Mode::Main;
+                    self.close_login_page();
                     self.nav_back.clear();
                     self.nav_forward.clear();
+                    if views::loading::should_show(self.store.demo) {
+                        // Official post-login transition: show the full-window
+                        // connecting screen until gateway READY populates the
+                        // client (including after in-app password recovery).
+                        let mut loading = views::loading::LoadingState::new(&self.ctx);
+                        loading.wait_for_ready();
+                        self.loading_screen = Some(loading);
+                        self.loading_next = Mode::Main;
+                        self.store.mode = Mode::Loading;
+                    } else {
+                        self.store.mode = Mode::Main;
+                    }
                     self.store.push_toast(ToastKind::Success, "Signed in");
                 }
                 LoginEvent::Failed(text) => {
@@ -1943,6 +1955,8 @@ impl AetherApp {
                                 // the user can sign in again.
                                 self.command(Command::Logout);
                                 self.store = Store::default();
+                                self.loading_screen = None;
+                                self.loading_next = Mode::Login;
                                 self.store
                                     .push_toast(ToastKind::Error, "Session expired — sign in again");
                                 self.demo_ticker = None;
@@ -1958,6 +1972,9 @@ impl AetherApp {
                 dms,
                 auth_session_id_hash,
             } => {
+                if let Some(loading) = self.loading_screen.as_mut() {
+                    loading.mark_ready();
+                }
                 self.store.me = Some(user);
                 self.store.auth_session_id_hash = auth_session_id_hash;
                 // New gateway session: presence starts on Online (IDENTIFY)
@@ -2716,14 +2733,14 @@ impl AetherApp {
                     Ok(aether_net::events::ForgotPasswordMethod::OneTimeLogin) => {
                         self.store.login.reset_ok = true;
                         self.store.login.reset_message = Some(
-                            "Recovery email sent. Check your inbox and open the link in Aether to sign in and set a new password."
+                            "Recovery email sent. Check your inbox, click \"Use emailed link\", and paste the Reset Password link (or the one-time link) from the email."
                                 .into(),
                         );
                     }
                     Ok(aether_net::events::ForgotPasswordMethod::PasswordReset) => {
                         self.store.login.reset_ok = true;
                         self.store.login.reset_message = Some(
-                            "Password reset email sent. Check your inbox and open the link in Aether to set a new password."
+                            "Password reset email sent. Check your inbox, click \"Use emailed link\", and paste the Reset Password link from the email."
                                 .into(),
                         );
                     }

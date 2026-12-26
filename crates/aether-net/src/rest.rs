@@ -441,21 +441,21 @@ impl RestClient {
         link: &str,
         new_password: &str,
     ) -> Result<ResetOutcome, String> {
-        let trimmed = link.trim().replace("&amp;", "&");
-        let direct = trimmed.starts_with("discord://")
-            || trimmed.contains("discord.com/reset")
-            || trimmed.contains("discord.com/login/one-time")
-            || trimmed.contains("discordapp.com/reset")
-            || trimmed.contains("discordapp.com/login/one-time")
-            || !trimmed.starts_with("http");
-        let (kind, token) = if direct {
-            parse_reset_link(&trimmed)?
+        let cleaned = normalize_link_text(link);
+        // Prefer a real recovery URL found in the pasted text. This handles
+        // both a single link and a whole copied email (which often contains a
+        // standard Reset Password link plus a one-time login link). A direct
+        // link is recognized only when the Discord recovery domain is the URL
+        // itself, not an encoded/embedded target inside a tracking URL.
+        let direct = prefer_reset_link(find_recovery_candidates(&cleaned));
+        let (kind, token) = if let Some(found) = direct {
+            found
+        } else if let Some(url) = extract_http_url(&cleaned) {
+            // Email clients often wrap links in click-tracking or safe-link
+            // URLs; follow redirects / unwrap the wrapper to get the token.
+            self.resolve_email_link(&url).await?
         } else {
-            // Email clients often wrap links in Discord click-tracking URLs;
-            // follow redirects (or look for a Discord recovery URL in the
-            // response) to recover the real token.
-            let resolved = self.resolve_email_link(&trimmed).await?;
-            parse_reset_link(&resolved)?
+            parse_reset_link(&cleaned)?
         };
         match kind {
             ResetLinkKind::PasswordReset => self
@@ -470,26 +470,57 @@ impl RestClient {
                 let token = self
                     .set_password_with_token(&auth_token, new_password)
                     .await
-                    .map_err(|e| format!("Setting new password failed: {e}"))?;
+                    .map_err(|e| {
+                        format!(
+                            "Setting new password failed: {e} (if this account already has a password, paste the Reset Password link from the email instead)"
+                        )
+                    })?;
                 Ok(ResetOutcome::LoggedIn(token))
             }
         }
     }
 
-    /// Resolve a Discord email click-tracking URL to its final recovery URL.
-    async fn resolve_email_link(&self, link: &str) -> Result<String, String> {
-        let lower = link.to_ascii_lowercase();
-        let host_ok = lower
-            .split("://")
-            .nth(1)
-            .and_then(|rest| rest.split('/').next())
-            .is_some_and(|host| {
-                host == "discord.com"
-                    || host.ends_with(".discord.com")
-                    || host == "discordapp.com"
-                    || host.ends_with(".discordapp.com")
-            });
+    /// Resolve a Discord email click-tracking/safe-link URL to its recovery
+    /// token and kind.
+    async fn resolve_email_link(
+        &self,
+        link: &str,
+    ) -> Result<(ResetLinkKind, String), String> {
+        let parsed = url::Url::parse(link).ok();
+        let host = parsed
+            .as_ref()
+            .and_then(|u| u.host_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let host_ok = host == "discord.com"
+            || host.ends_with(".discord.com")
+            || host == "discordapp.com"
+            || host.ends_with(".discordapp.com");
         if !host_ok {
+            // Gmail/Outlook and other mail providers wrap links in their own
+            // redirector with the target in a query parameter. Unwrap that
+            // without fetching the third-party page.
+            if let Some(parsed) = parsed.as_ref() {
+                for (k, v) in parsed.query_pairs() {
+                    let key = k.to_ascii_lowercase();
+                    if !matches!(
+                        key.as_str(),
+                        "url" | "q" | "u" | "target" | "redirect" | "redirect_to"
+                            | "dest" | "to" | "link" | "href"
+                    ) {
+                        continue;
+                    }
+                    let v = v.trim().to_string();
+                    let lower = v.to_ascii_lowercase();
+                    if (lower.starts_with("http://")
+                        || lower.starts_with("https://")
+                        || lower.starts_with("discord://"))
+                        && !find_recovery_candidates(&normalize_link_text(&v)).is_empty()
+                    {
+                        return parse_reset_link(&v);
+                    }
+                }
+            }
             return Err("That link is not a Discord recovery link".into());
         }
         let rb = self
@@ -498,27 +529,19 @@ impl RestClient {
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
         let resp = Self::send_with_retry(rb).await?;
         let final_url = resp.url().to_string();
-        if final_url.contains("token=") {
-            return Ok(final_url);
+        if let Some(found) = prefer_reset_link(find_recovery_candidates(&normalize_link_text(
+            &final_url,
+        ))) {
+            return Ok(found);
         }
         let body = resp.text().await.unwrap_or_default();
-        for needle in [
-            "discord.com/reset#token=",
-            "discord.com/reset?token=",
-            "discord.com/login/one-time?token=",
-            "discordapp.com/reset#token=",
-            "discordapp.com/login/one-time?token=",
-        ] {
-            if let Some(idx) = body.find(needle) {
-                let rest = &body[idx..];
-                let end = rest
-                    .find(|c: char| matches!(c, '"' | '\'' | '<' | ' ' | '\n' | '\r'))
-                    .unwrap_or(rest.len());
-                let raw = rest[..end].replace("&amp;", "&");
-                if raw.contains("token=") {
-                    return Ok(raw);
-                }
-            }
+        let body = normalize_link_text(&body);
+        if let Some(found) = prefer_reset_link(find_recovery_candidates(&body)) {
+            return Ok(found);
+        }
+        let unescaped = body.replace("\\/", "/");
+        if let Some(found) = prefer_reset_link(find_recovery_candidates(&unescaped)) {
+            return Ok(found);
         }
         Err("Could not find a recovery token in that link; paste the full link from the email (or click it once in your browser and copy the address bar URL).".into())
     }
@@ -544,6 +567,7 @@ impl RestClient {
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
+            tracing::warn!("POST {AUTH_API_BASE}/auth/reset failed: HTTP {status}, body={body}");
             return Err(format_discord_error(status, &body));
         }
         if let Some(tok) = body["token"].as_str().filter(|t| !t.is_empty()) {
@@ -621,7 +645,12 @@ impl RestClient {
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
-            return Err(format_discord_error(status, &body));
+            tracing::warn!(
+                "POST {AUTH_API_BASE}/auth/one-time-login failed: HTTP {status}, body={body}, ticket_len={}, ticket_parts={}",
+                ticket.len(),
+                ticket.split('.').count()
+            );
+            return Err(map_one_time_login_error(status, &body));
         }
         body["token"]
             .as_str()
@@ -650,6 +679,9 @@ impl RestClient {
         let status = resp.status();
         let body: Value = resp.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
+            tracing::warn!(
+                "PATCH {AUTH_API_BASE}/users/@me password update failed: HTTP {status}, body={body}"
+            );
             return Err(format_discord_error(status, &body));
         }
         Ok(body["token"]
@@ -1316,45 +1348,257 @@ fn format_discord_error(status: reqwest::StatusCode, body: &Value) -> String {
     }
 }
 
+/// Discord returns `404: Not Found` (or code 20049) from
+/// `/auth/one-time-login` when a ticket is expired, already consumed, or
+/// malformed; a fresh, never-opened recovery email is required.
+fn map_one_time_login_error(status: reqwest::StatusCode, body: &Value) -> String {
+    let code = body.get("code").and_then(Value::as_i64);
+    if status.as_u16() == 404 || code == Some(20049) {
+        "this link is expired, already used, or invalid. Request a fresh recovery email, then paste its Reset Password link (https://discord.com/reset#token=...). One-time links work only once and must not be opened in Discord or a browser first.".into()
+    } else {
+        format_discord_error(status, body)
+    }
+}
+
+/// Normalize text pasted from an email: decode the HTML entities that show up
+/// in copied links, strip invisible characters, and turn line breaks into
+/// spaces so URL scanning treats each link as one token.
+fn normalize_link_text(input: &str) -> String {
+    let s = input
+        .replace("&amp;", "&")
+        .replace("&#38;", "&")
+        .replace("&#x26;", "&")
+        .replace("&#X26;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">");
+    s.chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{feff}' | '\u{2060}' | '\u{00ad}'
+            )
+        })
+        .map(|c| if matches!(c, '\r' | '\n' | '\t') { ' ' } else { c })
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+/// Pull the `token` query/fragment value out of a recovery URL without being
+/// confused by surrounding prose or punctuation.
+fn extract_token_from_url(url: &str) -> Option<String> {
+    let lower = url.to_ascii_lowercase();
+    let idx = lower.find("token=")?;
+    let rest = &url[idx + "token=".len()..];
+    let bytes = rest.as_bytes();
+    let mut raw = String::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' && i + 2 < bytes.len() {
+            let hi = bytes[i + 1] as char;
+            let lo = bytes[i + 2] as char;
+            if hi.is_ascii_hexdigit() && lo.is_ascii_hexdigit() {
+                raw.push('%');
+                raw.push(hi);
+                raw.push(lo);
+                i += 3;
+                continue;
+            }
+        }
+        if !b.is_ascii() {
+            break;
+        }
+        let c = b as char;
+        if b.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '~' | '+' | '/' | '=')
+        {
+            raw.push(c);
+            i += 1;
+        } else {
+            break;
+        }
+    }
+    let decoded = percent_decode(&raw);
+    let token = decoded
+        .trim_matches(|c: char| {
+            matches!(
+                c,
+                '"' | '\'' | '<' | '>' | '`' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
+                    | ':' | '!' | '?'
+            )
+        })
+        .trim_end_matches('.')
+        .to_string();
+    if token.is_empty() {
+        None
+    } else {
+        Some(token)
+    }
+}
+
+/// Find real Discord recovery URLs in pasted text (a single link, or a whole
+/// email containing both a reset link and a one-time login link).
+fn find_recovery_candidates(text: &str) -> Vec<(ResetLinkKind, String)> {
+    const PATTERNS: [(&str, ResetLinkKind); 5] = [
+        ("discord.com/reset", ResetLinkKind::PasswordReset),
+        (
+            "discord.com/login/one-time",
+            ResetLinkKind::OneTimeLogin,
+        ),
+        ("discordapp.com/reset", ResetLinkKind::PasswordReset),
+        (
+            "discordapp.com/login/one-time",
+            ResetLinkKind::OneTimeLogin,
+        ),
+        (
+            "discord://login/one-time",
+            ResetLinkKind::OneTimeLogin,
+        ),
+    ];
+    let lower = text.to_ascii_lowercase();
+    let mut hits: Vec<(usize, ResetLinkKind)> = Vec::new();
+    for (pat, kind) in PATTERNS {
+        for (idx, _) in lower.match_indices(pat) {
+            if pat.starts_with("discord://") {
+                if let Some(prev) = text[..idx].chars().next_back() {
+                    if prev.is_ascii_alphanumeric() || prev == '_' || prev == '-' {
+                        continue;
+                    }
+                }
+                hits.push((idx, kind));
+            } else if lower[..idx].ends_with("https://") {
+                hits.push((idx - "https://".len(), kind));
+            } else if lower[..idx].ends_with("http://") {
+                hits.push((idx - "http://".len(), kind));
+            }
+        }
+    }
+    hits.sort_by_key(|(start, _)| *start);
+    hits.dedup_by_key(|(start, _)| *start);
+    let mut out = Vec::new();
+    for (start, kind) in hits {
+        let rest = &text[start..];
+        let end = rest
+            .find(|c: char| {
+                c.is_whitespace()
+                    || matches!(
+                        c,
+                        '"' | '\'' | '<' | '>' | '`' | '(' | ')' | '[' | ']' | '{' | '}'
+                    )
+            })
+            .unwrap_or(rest.len());
+        let url = rest[..end].trim_end_matches(|c: char| matches!(c, ',' | ';' | ':' | '!' | '?' | '.'));
+        if let Some(token) = extract_token_from_url(url) {
+            out.push((kind, token));
+        }
+    }
+    out
+}
+
+/// When an email contains both links, prefer the standard Reset Password link:
+/// it can change the password on every account, whereas the one-time login
+/// link only signs in and is single-use.
+fn prefer_reset_link(
+    candidates: Vec<(ResetLinkKind, String)>,
+) -> Option<(ResetLinkKind, String)> {
+    if let Some(found) = candidates
+        .iter()
+        .find(|(kind, _)| *kind == ResetLinkKind::PasswordReset)
+    {
+        return Some(found.clone());
+    }
+    candidates.into_iter().next()
+}
+
+fn extract_http_url(text: &str) -> Option<String> {
+    let lower = text.to_ascii_lowercase();
+    let https = lower.find("https://");
+    let http = lower.find("http://");
+    let idx = match (https, http) {
+        (Some(a), Some(b)) => a.min(b),
+        (Some(a), None) => a,
+        (None, Some(b)) => b,
+        (None, None) => return None,
+    };
+    let rest = &text[idx..];
+    let end = rest
+        .find(|c: char| {
+            c.is_whitespace()
+                || matches!(
+                    c,
+                    '"' | '\'' | '<' | '>' | '`' | '(' | ')' | '[' | ']' | '{' | '}'
+                )
+        })
+        .unwrap_or(rest.len());
+    let url = rest[..end].trim_end_matches(|c: char| matches!(c, ',' | ';' | ':' | '!' | '?' | '.'));
+    if url.is_empty() {
+        None
+    } else {
+        Some(url.to_string())
+    }
+}
+
+/// Raw tokens from both flows have three dot-separated parts, so decode the
+/// first part: one-time tickets encode a snowflake user id (all digits), while
+/// reset tokens encode a JSON blob (`{"id":...}`).
+fn classify_raw_token(token: &str) -> ResetLinkKind {
+    let first = token.split('.').next().unwrap_or("");
+    if !first.is_empty()
+        && first
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(first)
+            .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(first))
+            .or_else(|_| base64::engine::general_purpose::STANDARD.decode(first))
+            .ok();
+        if let Some(bytes) = decoded {
+            if let Ok(text) = std::str::from_utf8(&bytes) {
+                let text = text.trim();
+                if !text.is_empty() && text.chars().all(|c| c.is_ascii_digit()) {
+                    return ResetLinkKind::OneTimeLogin;
+                }
+                if text.starts_with('{') {
+                    return ResetLinkKind::PasswordReset;
+                }
+            }
+        }
+    }
+    ResetLinkKind::PasswordReset
+}
+
 /// Parse an emailed recovery link (or raw token) into its token and kind.
 pub fn parse_reset_link(input: &str) -> Result<(ResetLinkKind, String), String> {
-    let raw = input
-        .trim()
-        .trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | '`' | '\r' | '\n'));
-    let raw = raw.replace("&amp;", "&");
-    let raw = raw.as_str();
-    if raw.is_empty() {
+    let cleaned = normalize_link_text(input);
+    if cleaned.is_empty() {
         return Err("Paste the link from the Discord email first".into());
     }
-    let lower = raw.to_ascii_lowercase();
-    let kind = if lower.contains("/login/one-time") || lower.contains("login/one-time") {
-        ResetLinkKind::OneTimeLogin
-    } else if lower.contains("/reset") || lower.starts_with("http") {
-        ResetLinkKind::PasswordReset
-    } else {
-        // Raw token pasted without its URL: standard reset tokens are JWT-like
-        // (`header.payload.signature`); anything else is likely a one-time
-        // login ticket.
-        if raw.matches('.').count() >= 2 {
-            ResetLinkKind::PasswordReset
-        } else {
-            ResetLinkKind::OneTimeLogin
+    let candidates = find_recovery_candidates(&cleaned);
+    if !candidates.is_empty() {
+        if let Some(found) = prefer_reset_link(candidates) {
+            return Ok(found);
         }
-    };
-    let token = if let Some(idx) = raw.find("token=") {
-        let rest = &raw[idx + "token=".len()..];
-        let end = rest
-            .find(|c: char| c == '&' || c == '#' || c.is_whitespace())
-            .unwrap_or(rest.len());
-        percent_decode(&rest[..end])
-    } else if raw.starts_with("http://") || raw.starts_with("https://") {
-        return Err("That link does not contain a recovery token".into());
-    } else {
-        raw.to_string()
-    };
-    if token.is_empty() {
+    }
+    let raw = cleaned
+        .trim_matches(|c: char| matches!(c, '<' | '>' | '"' | '\'' | '`'))
+        .trim();
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("discord://")
+    {
         return Err("That link does not contain a recovery token".into());
     }
+    if raw.is_empty() || raw.chars().any(|c| c.is_whitespace()) {
+        return Err("That link does not contain a recovery token".into());
+    }
+    let token = raw.to_string();
+    let kind = classify_raw_token(&token);
     Ok((kind, token))
 }
 
@@ -1460,6 +1704,63 @@ mod tests {
         assert_eq!(t, "eyJpZCI6MSwiZW1haWwiOiJhQGIuYyJ9.sig.sig2");
         assert!(parse_reset_link("").is_err());
         assert!(parse_reset_link("https://discord.com/login").is_err());
+    }
+
+    #[test]
+    fn parse_reset_link_prefers_reset_link_from_full_email_text() {
+        let text = "Reset your password: <https://discord.com/reset#token=eyJpZCI6MX0.abc.def>\nOr log in: https://discord.com/login/one-time?token=MTIz.abc.def";
+        let (kind, token) = parse_reset_link(text).unwrap();
+        assert_eq!(kind, ResetLinkKind::PasswordReset);
+        assert_eq!(token, "eyJpZCI6MX0.abc.def");
+    }
+
+    #[test]
+    fn parse_one_time_link_trims_wrappers_and_html_entities() {
+        let (kind, token) = parse_reset_link(
+            "(https://discord.com/login/one-time?token=abc.def.ghi&amp;utm_source=email).",
+        )
+        .unwrap();
+        assert_eq!(kind, ResetLinkKind::OneTimeLogin);
+        assert_eq!(token, "abc.def.ghi");
+        let (kind, token) =
+            parse_reset_link("<https://DISCORD.COM/reset#token=eyJpZCI6MX0.sig.sig2>").unwrap();
+        assert_eq!(kind, ResetLinkKind::PasswordReset);
+        assert_eq!(token, "eyJpZCI6MX0.sig.sig2");
+    }
+
+    #[test]
+    fn raw_tokens_are_classified_by_decoded_first_segment() {
+        let (kind, _) = parse_reset_link("MTIz.abc.def").unwrap();
+        assert_eq!(kind, ResetLinkKind::OneTimeLogin);
+        let (kind, _) = parse_reset_link("eyJpZCI6MX0.abc.def").unwrap();
+        assert_eq!(kind, ResetLinkKind::PasswordReset);
+    }
+
+    #[test]
+    fn tracking_url_is_not_mistaken_for_a_direct_recovery_link() {
+        let text = "https://click.discord.com/ls/click?upn=abc123&token=tracker-value";
+        assert!(find_recovery_candidates(&normalize_link_text(text)).is_empty());
+        assert_eq!(extract_http_url(text).unwrap(), text);
+    }
+
+    #[test]
+    fn one_time_login_404_explains_expired_or_used_link() {
+        let msg = map_one_time_login_error(
+            reqwest::StatusCode::NOT_FOUND,
+            &json!({"message": "404: Not Found", "code": 0}),
+        );
+        assert!(msg.contains("expired"));
+        assert!(msg.contains("Reset Password"));
+        let msg = map_one_time_login_error(
+            reqwest::StatusCode::BAD_REQUEST,
+            &json!({"message": "Invalid one time login ticket", "code": 20049}),
+        );
+        assert!(msg.contains("already used"));
+        let msg = map_one_time_login_error(
+            reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            &json!({"message": "oops"}),
+        );
+        assert_eq!(msg, "oops");
     }
 
     #[test]

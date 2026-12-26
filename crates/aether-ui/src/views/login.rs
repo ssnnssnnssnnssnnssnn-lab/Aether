@@ -597,7 +597,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
             let login = &mut app.store.login;
             let is_mfa = login.reset_mfa_token.is_some();
             let w = 440.0_f32.min((screen.width() - 32.0).max(320.0));
-            let h = if is_mfa { 302.0 } else { 444.0 };
+            let h = if is_mfa { 302.0 } else { 468.0 };
             let shield = ui.allocate_rect(screen, Sense::click());
             ui.painter().rect_filled(screen, 0.0, theme::rgba(0x000000, 150));
             let card = Rect::from_center_size(screen.center(), Vec2::new(w, h));
@@ -757,7 +757,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                 theme::TEXT_BRIGHT,
             );
             let intro = p.layout(
-                "Paste the link from Discord's recovery email. Aether redeems it here and sets your new password directly — no need to open Discord.".to_string(),
+                "Paste the Reset Password link from the email (https://discord.com/reset#token=...). One-time links work too, but are single-use — don't open them in Discord first.".to_string(),
                 egui::FontId::proportional(13.0),
                 theme::TEXT_MUTED,
                 inner_w,

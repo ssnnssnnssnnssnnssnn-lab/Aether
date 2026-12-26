@@ -392,6 +392,7 @@ fn pick_tip() -> String {
     TIPS[seed % TIPS.len()].to_string()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadingAction {
     /// Still fully opaque (or held); overlay was painted by the caller.
     Continue,
@@ -406,6 +407,9 @@ pub struct LoadingState {
     started: Instant,
     loading_ms: u64,
     hold: bool,
+    /// When set, keep the connecting screen up until the gateway delivers
+    /// READY (used after an in-app sign-in / password reset).
+    wait_ready: bool,
     force_problems: bool,
     tip: String,
     body_lines: Vec<String>,
@@ -447,6 +451,7 @@ impl LoadingState {
             started: Instant::now(),
             loading_ms,
             hold,
+            wait_ready: false,
             force_problems,
             tip,
             // Measured on the first paint frame: egui fonts are unavailable
@@ -465,6 +470,22 @@ impl LoadingState {
 
     pub fn tip(&self) -> &str {
         &self.tip
+    }
+
+    /// Keep the connecting screen visible until the caller marks the session
+    /// ready (gateway READY); the usual minimum display time still applies.
+    pub fn wait_for_ready(&mut self) {
+        self.wait_ready = true;
+    }
+
+    /// The session is ready: allow the normal fade/exit once the minimum
+    /// display time has elapsed.
+    pub fn mark_ready(&mut self) {
+        self.wait_ready = false;
+    }
+
+    pub fn is_waiting_for_ready(&self) -> bool {
+        self.wait_ready
     }
 
     /// Poll the decode thread and advance the looping official spinner.
@@ -525,12 +546,8 @@ impl LoadingState {
         Some(remaining.clamp(1, 16))
     }
 
-    /// Advance the lifecycle without painting, so the caller can draw the
-    /// faded-through UI underneath during the exit transition.
-    pub fn tick(&mut self, ctx: &Context) -> LoadingAction {
-        self.update_animation(ctx);
-        let elapsed_ms = self.started.elapsed().as_millis() as u64;
-        if self.hold || elapsed_ms < self.loading_ms {
+    fn phase_at(&self, elapsed_ms: u64) -> LoadingAction {
+        if self.hold || self.wait_ready || elapsed_ms < self.loading_ms {
             return LoadingAction::Continue;
         }
         let fade_ms = elapsed_ms - self.loading_ms;
@@ -541,6 +558,14 @@ impl LoadingState {
                 elapsed_ms: fade_ms,
             }
         }
+    }
+
+    /// Advance the lifecycle without painting, so the caller can draw the
+    /// faded-through UI underneath during the exit transition.
+    pub fn tick(&mut self, ctx: &Context) -> LoadingAction {
+        self.update_animation(ctx);
+        let elapsed_ms = self.started.elapsed().as_millis() as u64;
+        self.phase_at(elapsed_ms)
     }
 
     /// Paint the overlay. Pass `Some(fade_ms)` during the 200 ms exit fade so
@@ -866,6 +891,33 @@ mod tests {
         assert!(icon.pixels().any(|p| p.0[3] > 200 && p.0[0] == 255));
         // LINK_COLOR = --text-link computed from official dark theme oklab.
         assert_eq!((LINK_COLOR.r(), LINK_COLOR.g(), LINK_COLOR.b()), (0x4d, 0x96, 0xee));
+    }
+
+    #[test]
+    fn loading_waits_for_ready_gate_after_minimum_time() {
+        let ctx = Context::default();
+        let mut state = LoadingState::new(&ctx);
+        state.loading_ms = 10;
+        assert_eq!(state.phase_at(0), LoadingAction::Continue);
+        state.wait_for_ready();
+        assert!(state.is_waiting_for_ready());
+        assert_eq!(state.phase_at(10_000), LoadingAction::Continue);
+        state.mark_ready();
+        assert!(!state.is_waiting_for_ready());
+        assert_eq!(
+            state.phase_at(10),
+            LoadingAction::Fading { elapsed_ms: 0 }
+        );
+        assert_eq!(
+            state.phase_at(10 + FADE_CONTAINER_MS / 2),
+            LoadingAction::Fading {
+                elapsed_ms: FADE_CONTAINER_MS / 2
+            }
+        );
+        assert_eq!(
+            state.phase_at(10 + FADE_CONTAINER_MS),
+            LoadingAction::Finished
+        );
     }
 
     #[test]
