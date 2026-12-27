@@ -377,10 +377,14 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
         let (inner, resp) = theme::clickable_row(ui, row_h, 8.0, active, theme::CHANNEL_HOVER(), theme::CHANNEL_ACTIVE());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let av = Rect::from_min_size(Pos2::new(inner.left() + 4.0, inner.center().y - 16.0), Vec2::splat(32.0));
+        // The presence-indicator cutout is painted as an opaque disc, so the
+        // translucent active/hover overlays must be composited over the sidebar
+        // background first (otherwise the cutout brightens/darkens wrongly as
+        // soon as the row is hovered or selected).
         let row_bg = if active {
-            theme::CHANNEL_ACTIVE()
+            theme::over(theme::CHANNEL_ACTIVE(), theme::CHANNEL_BG())
         } else if resp.hovered() {
-            theme::CHANNEL_HOVER()
+            theme::over(theme::CHANNEL_HOVER(), theme::CHANNEL_BG())
         } else {
             theme::CHANNEL_BG()
         };

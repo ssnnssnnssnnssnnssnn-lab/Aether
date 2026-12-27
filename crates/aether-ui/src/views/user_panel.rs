@@ -212,7 +212,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 &app.textures,
                 &me,
                 Some(app.store.indicator_of(me.id)),
-                avatar_bg,
+                theme::over(avatar_bg, CARD_BG()),
             );
             let name_x = av.right() + 8.0;
             let name_max_w = (wrap.right() - 4.0 - name_x).max(20.0);

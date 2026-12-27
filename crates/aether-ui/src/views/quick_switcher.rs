@@ -257,13 +257,21 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                             .and_then(|c| c.recipients.first())
                             .cloned()
                         {
+                            let card_bg = theme::c(0x313338);
+                            let row_bg = if is_sel {
+                                theme::over(theme::CHANNEL_ACTIVE(), card_bg)
+                            } else if rresp.hovered() {
+                                theme::over(theme::rgba(0xffffff, 8), card_bg)
+                            } else {
+                                card_bg
+                            };
                             avatar(
                                 &painter,
                                 ic,
                                 &app.textures,
                                 &user,
                                 Some(app.store.indicator_of(user.id)),
-                                theme::CHANNEL_ACTIVE(),
+                                row_bg,
                             );
                         }
                     }

@@ -363,6 +363,24 @@ fn handle_command(
             });
         }
 
+        Command::SendAttachments { channel_id, content, reply_to, files } => {
+            let rest = rest.clone();
+            let ev = ev.clone();
+            tokio::spawn(async move {
+                match rest
+                    .send_message_with_files(channel_id, &content, reply_to, &files)
+                    .await
+                {
+                    Ok(m) => {
+                        let _ = ev.send(UiEvent::MessageCreated(m));
+                    }
+                    Err(e) => {
+                        let _ = ev.send(UiEvent::Toast { kind: ToastKind::Error, text: e });
+                    }
+                }
+            });
+        }
+
         Command::SendPoll {
             channel_id,
             question,

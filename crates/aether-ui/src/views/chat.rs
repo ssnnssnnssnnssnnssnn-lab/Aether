@@ -19,6 +19,11 @@ pub const HEADER_H: f32 = 49.0;
 /// Composer block: official build 698700 `--custom-channel-textarea-text-area-height: 56px`
 /// input box + `--custom-chat-input-margin-bottom: var(--space-xs)` (10px in cozy density).
 pub const COMPOSER_H: f32 = 66.0;
+/// Composer attachment tray: official `.channelAttachmentArea` padding
+/// `20px 10px 10px` around a 200x200 `.upload` preview card.
+pub const ATTACHMENT_CARD: f32 = 200.0;
+pub const ATTACHMENT_GAP: f32 = 24.0;
+pub const ATTACHMENT_TRAY_H: f32 = 230.0;
 pub(crate) const MAX_RENDERED: usize = 160;
 
 /// Height (px) of the official message jump/flash animation: CSS
@@ -63,7 +68,24 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         } else {
             0.0
         };
-        let reserved = 24.0 + COMPOSER_H + reply_extra;
+        let tray_extra = if app
+            .store
+            .selected_channel
+            .map(|cid| {
+                !app
+                    .store
+                    .editing
+                    .as_ref()
+                    .is_some_and(|e| e.channel_id == cid)
+                    && !app.store.draft_attachments_for(cid).is_empty()
+            })
+            .unwrap_or(false)
+        {
+            ATTACHMENT_TRAY_H
+        } else {
+            0.0
+        };
+        let reserved = 24.0 + COMPOSER_H + reply_extra + tray_extra;
         let available = ui.available_height();
         let show_stage = app
             .store
@@ -1072,18 +1094,12 @@ fn gif_media_for(store: &crate::store::Store, m: &Message) -> (Vec<GifMedia>, bo
 }
 
 /// Inline preview for image / GIF / animated WebP attachments uploaded to a
-/// message. Non-image files (zips, JSON, video, ...) are skipped here.
+/// message. Non-image files (zips, JSON, video, ...) render as file cards.
 fn attachment_media(a: &aether_models::Attachment) -> Option<GifMedia> {
-    let ct = a.content_type.as_deref().unwrap_or("").to_ascii_lowercase();
-    let name = a.filename.to_ascii_lowercase();
-    let is_image = ct.starts_with("image/")
-        || [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
-            .iter()
-            .any(|ext| name.ends_with(ext));
-    if !is_image {
+    if !crate::store::is_image_file(&a.filename, a.content_type.as_deref()) {
         return None;
     }
-    let src = if is_http_url(&a.url) {
+    let src = if is_http_url(&a.url) || crate::store::local_file_path(&a.url).is_some() {
         a.url.clone()
     } else {
         a.proxy_url.clone().filter(|p| is_http_url(p))?
@@ -1093,6 +1109,105 @@ fn attachment_media(a: &aether_models::Attachment) -> Option<GifMedia> {
         width: a.width.unwrap_or(0),
         height: a.height.unwrap_or(0),
     })
+}
+
+/// Format a byte count like Discord's `filesize` utility: 1024-base units,
+/// integer bytes below 1 KB, and two decimals for KB and above
+/// (e.g. `0 bytes`, `742 bytes`, `1.50 KB`, `2.34 MB`).
+fn format_file_size(bytes: u64) -> String {
+    if bytes == 0 {
+        return "0 bytes".to_string();
+    }
+    if bytes < 1024 {
+        return format!("{bytes} bytes");
+    }
+    const UNITS: [&str; 5] = ["KB", "MB", "GB", "TB", "PB"];
+    let mut value = bytes as f64 / 1024.0;
+    let mut idx = 0usize;
+    while value >= 1024.0 && idx < UNITS.len() - 1 {
+        value /= 1024.0;
+        idx += 1;
+    }
+    format!("{:.2} {}", value, UNITS[idx])
+}
+
+fn attachment_open_link(url: &str) -> Option<String> {
+    if is_http_url(url) {
+        return Some(url.to_string());
+    }
+    let path = crate::store::local_file_path(url)?;
+    let normalized = path.replace('\\', "/");
+    if normalized.starts_with('/') {
+        Some(format!("file://{normalized}"))
+    } else {
+        Some(format!("file:///{normalized}"))
+    }
+}
+
+/// Official file attachment card (`fileWrapper_-9z-XO` / `file_-9z-XO`):
+/// max 432px wide, surface-high background, subtle border, 8px radius, 16px
+/// padding, 30x40 colored file icon, 16px text-link filename, body-xs muted
+/// size line. Clicking opens the attachment URL.
+fn render_file_attachment(
+    ui: &mut egui::Ui,
+    att: &aether_models::Attachment,
+    max_w: f32,
+    open_links: &mut Vec<String>,
+) {
+    let w = max_w.min(432.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 74.0), Sense::click());
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let painter = ui.painter();
+    theme::round_rect(
+        painter,
+        rect,
+        8.0,
+        theme::palette().background_surface_high,
+    );
+    painter.rect_stroke(
+        rect,
+        8.0,
+        egui::Stroke::new(1.0_f32, theme::palette().border_subtle),
+        egui::StrokeKind::Inside,
+    );
+    let icon_rect = Rect::from_min_size(
+        Pos2::new(rect.left() + 16.0, rect.center().y - 20.0),
+        Vec2::new(30.0, 40.0),
+    );
+    let kind = crate::file_icons::FileTypeIcon::classify(&att.filename, att.content_type.as_deref());
+    crate::file_icons::draw(painter, kind, icon_rect);
+    let text_x = icon_rect.right() + 8.0;
+    let text_w = (rect.right() - 16.0 - text_x).max(20.0);
+    let link = theme::TEXT_LINK();
+    let name_rect = theme::text_fit(
+        painter,
+        Pos2::new(text_x, rect.center().y - 8.0),
+        Align2::LEFT_CENTER,
+        &att.filename,
+        16.0,
+        link,
+        text_w,
+    );
+    if resp.hovered() {
+        let y = name_rect.bottom() - 2.0;
+        painter.line_segment(
+            [Pos2::new(name_rect.left(), y), Pos2::new(name_rect.right(), y)],
+            egui::Stroke::new(1.0_f32, link),
+        );
+    }
+    theme::text_at(
+        painter,
+        Pos2::new(text_x, rect.center().y + 10.0),
+        Align2::LEFT_CENTER,
+        &format_file_size(att.size),
+        11.0,
+        theme::TEXT_MUTED(),
+    );
+    if resp.clicked() {
+        if let Some(link) = attachment_open_link(&att.url) {
+            open_links.push(link);
+        }
+    }
 }
 
 /// Paint one inline GIF at its natural aspect ratio, scaled down to fit the
@@ -1758,11 +1873,16 @@ fn message_row(
                 render_gif_inline(app, ui, g, content_w);
                 ui.add_space(2.0);
             }
-            // Image / GIF / animated WebP attachments render inline too.
+            // Image / GIF / animated WebP attachments render inline; other
+            // files use Discord's clickable file card below them.
             for att in &m.attachments {
                 if let Some(media) = attachment_media(att) {
                     ui.add_space(2.0);
                     render_gif_inline(app, ui, &media, content_w);
+                    ui.add_space(2.0);
+                } else {
+                    ui.add_space(4.0);
+                    render_file_attachment(ui, att, content_w, open_links);
                     ui.add_space(2.0);
                 }
             }
@@ -2430,6 +2550,173 @@ fn typing_row(app: &mut AetherApp, ui: &mut egui::Ui) {
 
 // ── Composer ────────────────────────────────────────────────────────────────
 
+/// Composer attachment tray above the text box. Mirrors the official
+/// `.channelAttachmentArea_iH8bsl` + `.upload_JyxBSo` upload cards: 200x200
+/// surface-high cards with an 8px radius, 144px media / colored file-type
+/// icon preview, bottom filename ellipsis, and a hover-revealed trash action
+/// translated to the top-right corner.
+fn render_attachment_tray(
+    app: &AetherApp,
+    ui: &mut egui::Ui,
+    rect: Rect,
+    channel_id: u64,
+    attachments: &[crate::store::DraftAttachment],
+) -> Option<usize> {
+    let scroll_id = Id::new(("attachment-tray-scroll", channel_id));
+    let content_w = 10.0
+        + attachments.len() as f32 * ATTACHMENT_CARD
+        + attachments.len().saturating_sub(1) as f32 * ATTACHMENT_GAP
+        + 30.0;
+    let max_scroll = (content_w - rect.width()).max(0.0);
+    let mut scroll = ui
+        .ctx()
+        .data(|d| d.get_temp::<f32>(scroll_id))
+        .unwrap_or(0.0);
+    if ui.rect_contains_pointer(rect) {
+        let delta = ui.input(|i| {
+            if i.raw_scroll_delta.x != 0.0 {
+                i.raw_scroll_delta.x
+            } else {
+                i.raw_scroll_delta.y
+            }
+        });
+        if delta != 0.0 {
+            scroll = (scroll - delta).clamp(0.0, max_scroll);
+            ui.ctx().data_mut(|d| d.insert_temp(scroll_id, scroll));
+        }
+    }
+    scroll = scroll.clamp(0.0, max_scroll);
+    let painter = ui.painter().with_clip_rect(rect);
+    let pointer = ui.ctx().pointer_hover_pos();
+    let mut remove: Option<usize> = None;
+    for (idx, att) in attachments.iter().enumerate() {
+        let card = Rect::from_min_size(
+            Pos2::new(
+                rect.left() + 10.0 + idx as f32 * (ATTACHMENT_CARD + ATTACHMENT_GAP) - scroll,
+                rect.top() + 20.0,
+            ),
+            Vec2::splat(ATTACHMENT_CARD),
+        );
+        if !card.intersects(rect) {
+            continue;
+        }
+        // shadow-low approximation, surface-high card, border-normal 1px.
+        painter.rect_filled(
+            card.translate(Vec2::new(0.0, 1.0)),
+            8.0,
+            theme::rgba(0x000000, 24),
+        );
+        theme::round_rect(
+            &painter,
+            card,
+            8.0,
+            theme::palette().background_surface_high,
+        );
+        painter.rect_stroke(
+            card,
+            8.0,
+            egui::Stroke::new(1.0_f32, theme::palette().border_normal),
+            egui::StrokeKind::Inside,
+        );
+        let inner = card.shrink(8.0);
+        let preview = Rect::from_min_size(inner.min, Vec2::new(inner.width(), 144.0));
+        let is_image =
+            crate::store::is_image_file(&att.filename, att.content_type.as_deref());
+        let mut drew_image = false;
+        if is_image {
+            let url = crate::store::local_file_url(&att.path);
+            app.textures.request(&url);
+            if let Some(tex) = app.textures.get_animated(ui.ctx(), &url) {
+                let ts = tex.size_vec2();
+                if ts.x > 0.0 && ts.y > 0.0 {
+                    let scale = (preview.width() / ts.x).min(preview.height() / ts.y);
+                    let img_rect =
+                        Rect::from_center_size(preview.center(), Vec2::new(ts.x * scale, ts.y * scale));
+                    painter.image(
+                        tex.id(),
+                        img_rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                    drew_image = true;
+                }
+            }
+        }
+        if !drew_image {
+            if is_image {
+                // Decode in flight (or an unreadable image): subtle placeholder
+                // using the official image-file glyph.
+                let ph = Rect::from_center_size(preview.center(), Vec2::new(72.0, 72.0));
+                draw(
+                    &painter,
+                    Icon::Named("image_file"),
+                    ph,
+                    theme::TEXT_FAINT(),
+                    1.6,
+                );
+            } else {
+                let kind = crate::file_icons::FileTypeIcon::classify(
+                    &att.filename,
+                    att.content_type.as_deref(),
+                );
+                let icon_rect = Rect::from_min_size(
+                    Pos2::new(preview.center().x - 54.0, preview.top()),
+                    Vec2::new(108.0, 144.0),
+                );
+                crate::file_icons::draw(&painter, kind, icon_rect);
+            }
+        }
+        // filename_sBdlOA: body-sm/normal (12px), bottom of the card, ellipsis.
+        theme::text_fit(
+            &painter,
+            Pos2::new(inner.left(), inner.bottom() - 8.0),
+            Align2::LEFT_CENTER,
+            &att.filename,
+            12.0,
+            theme::TEXT_NORMAL(),
+            inner.width(),
+        );
+        // actionBar: inset-inline-end 0, translate(25%, -25%), 24px circle.
+        let btn = Rect::from_center_size(
+            Pos2::new(card.right() - 12.0 + 6.0, card.top() + 12.0 - 6.0),
+            Vec2::splat(24.0),
+        );
+        let hovered_card = pointer.is_some_and(|p| card.contains(p));
+        let mut btn_hovered = false;
+        if btn.intersects(rect) {
+            let resp = ui.interact(
+                btn,
+                Id::new(("remove-attachment", channel_id, idx)),
+                Sense::click(),
+            );
+            let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+            btn_hovered = resp.hovered();
+            if resp.clicked() {
+                remove = Some(idx);
+            }
+        }
+        if hovered_card || btn_hovered {
+            painter.circle_filled(
+                btn.center(),
+                12.0,
+                theme::palette().background_surface_highest,
+            );
+            painter.circle_stroke(
+                btn.center(),
+                12.0,
+                egui::Stroke::new(1.0_f32, theme::palette().border_muted),
+            );
+            let fg = if btn_hovered {
+                theme::palette().text_critical
+            } else {
+                theme::TEXT_NORMAL()
+            };
+            draw(&painter, Icon::Trash, btn.shrink(4.0), fg, 1.6);
+        }
+    }
+    remove
+}
+
 fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
     let width = ui.available_width();
     let Some(channel_id) = app.store.selected_channel else { return };
@@ -2441,11 +2728,22 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
         .as_ref()
         .is_some_and(|e| e.channel_id == channel_id);
     let extra = if reply_target.is_some() || editing { 24.0 } else { 0.0 };
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, COMPOSER_H + extra), Sense::hover());
+    let mut staged = app.store.draft_attachments_for(channel_id).to_vec();
+    let show_tray = !editing && !staged.is_empty();
+    let tray_h = if show_tray { ATTACHMENT_TRAY_H } else { 0.0 };
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(width, COMPOSER_H + extra + tray_h), Sense::hover());
+    if show_tray {
+        let tray_rect = Rect::from_min_size(rect.min, Vec2::new(width, tray_h));
+        if let Some(idx) = render_attachment_tray(app, ui, tray_rect, channel_id, &staged) {
+            app.store.remove_draft_attachment(channel_id, idx);
+            staged.remove(idx);
+        }
+    }
     // Official `.form_z_gUBg` uses `padding-inline: min(--space-xs, 8px)` = 8px
     // and the 56px bordered channel textarea, leaving 10px below it.
     let box_rect = Rect::from_min_size(
-        Pos2::new(rect.left() + 8.0, rect.top()),
+        Pos2::new(rect.left() + 8.0, rect.top() + tray_h),
         Vec2::new(width - 16.0, 56.0 + extra),
     );
     // The 56px input row sits at the bottom of the box; when the reply/edit bar
@@ -3011,7 +3309,8 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                 .cloned()
                 .unwrap_or_default();
             let content = content.trim().to_string();
-            if !content.is_empty() {
+            let files = app.store.draft_attachments_for(channel_id).to_vec();
+            if !content.is_empty() || !files.is_empty() {
                 let reply_to = app
                     .store
                     .draft_replies
@@ -3024,7 +3323,11 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                             .map(|l| l.iter().any(|m| m.id == *rid))
                             .unwrap_or(false)
                     });
-                app.send_message(channel_id, content, reply_to);
+                if files.is_empty() {
+                    app.send_message(channel_id, content, reply_to);
+                } else {
+                    app.send_attachments(channel_id, content, reply_to, files);
+                }
             }
             if let Some(d) = app.store.drafts.get_mut(&channel_id) {
                 d.clear();
@@ -3559,6 +3862,10 @@ mod tests {
         // --custom-chat-input-margin-bottom:var(--space-xs)=10px.
         assert_eq!(HEADER_H, 49.0);
         assert_eq!(COMPOSER_H, 66.0);
+        // Official `.channelAttachmentArea` padding 20+10 around 200px card.
+        assert_eq!(ATTACHMENT_CARD, 200.0);
+        assert_eq!(ATTACHMENT_GAP, 24.0);
+        assert_eq!(ATTACHMENT_TRAY_H, 230.0);
         assert_eq!(crate::views::guild_sidebar::W, 76.0);
         assert_eq!(crate::views::channel_sidebar::W, 299.0);
         assert_eq!(crate::views::channel_sidebar::HEADER_H, 49.0);
@@ -3706,5 +4013,46 @@ mod tests {
             ..Default::default()
         };
         assert!(attachment_media(&json).is_none());
+    }
+
+    #[test]
+    fn file_sizes_match_official_filesize_format() {
+        assert_eq!(format_file_size(0), "0 bytes");
+        assert_eq!(format_file_size(742), "742 bytes");
+        assert_eq!(format_file_size(1024), "1.00 KB");
+        assert_eq!(format_file_size(1536), "1.50 KB");
+        assert_eq!(format_file_size(2_452_224), "2.34 MB");
+        assert_eq!(format_file_size(1024 * 1024 * 1024), "1.00 GB");
+    }
+
+    #[test]
+    fn local_and_non_image_attachments_route_correctly() {
+        let local_img = Attachment {
+            id: 3,
+            filename: "photo.png".into(),
+            url: "local:C:\\tmp\\photo.png".into(),
+            content_type: Some("image/png".into()),
+            ..Default::default()
+        };
+        let media = attachment_media(&local_img).expect("local image renders inline");
+        assert_eq!(media.src, "local:C:\\tmp\\photo.png");
+        assert_eq!(
+            attachment_open_link(&local_img.url).as_deref(),
+            Some("file:///C:/tmp/photo.png")
+        );
+
+        let pdf = Attachment {
+            id: 4,
+            filename: "spec.pdf".into(),
+            url: "https://cdn.discordapp.com/attachments/1/2/spec.pdf".into(),
+            content_type: Some("application/pdf".into()),
+            size: 2_452_224,
+            ..Default::default()
+        };
+        assert!(attachment_media(&pdf).is_none());
+        assert_eq!(
+            attachment_open_link(&pdf.url).as_deref(),
+            Some("https://cdn.discordapp.com/attachments/1/2/spec.pdf")
+        );
     }
 }

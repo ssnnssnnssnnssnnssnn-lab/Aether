@@ -4,7 +4,7 @@ use aether_models::{
     AuthSession, Channel, HarvestStatus, Message, Relationship, SafetyHub, User, UserProfile,
 };
 use aether_common::endpoints::{self, API_BASE};
-use aether_common::events::{ForgotPasswordMethod, PollDraftAnswer};
+use aether_common::events::{ForgotPasswordMethod, OutgoingFile, PollDraftAnswer};
 pub use aether_common::events::PageAnswer;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -793,6 +793,84 @@ impl RestClient {
         let body = self
             .post_json(&format!("/channels/{channel_id}/messages"), &payload)
             .await?;
+        serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
+    }
+
+    /// Send a message with attached local files using Discord's
+    /// `multipart/form-data` convention: a `payload_json` field carrying the
+    /// message body (incl. `attachments` metadata with 0-based `id`s) and one
+    /// `files[n]` field per attachment.
+    pub async fn send_message_with_files(
+        &self,
+        channel_id: u64,
+        content: &str,
+        reply_to: Option<u64>,
+        files: &[OutgoingFile],
+    ) -> Result<Message, String> {
+        if files.is_empty() {
+            return self.send_message(channel_id, content, reply_to).await;
+        }
+        let nonce = chrono::Utc::now()
+            .timestamp_nanos_opt()
+            .unwrap_or(0)
+            .to_string();
+        let mut payload = json!({ "content": content, "nonce": nonce, "tts": false });
+        if let Some(reply_id) = reply_to {
+            payload["message_reference"] = json!({
+                "message_id": reply_id.to_string(),
+                "channel_id": channel_id.to_string(),
+                "fail_if_not_exists": false,
+            });
+        }
+        payload["attachments"] = Value::Array(
+            files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    json!({
+                        "id": i,
+                        "filename": f.filename,
+                        "description": Value::Null,
+                    })
+                })
+                .collect(),
+        );
+
+        let mut loaded: Vec<(String, String, Vec<u8>)> = Vec::with_capacity(files.len());
+        for f in files {
+            let path = f.path.clone();
+            let display = f.filename.clone();
+            let bytes = match tokio::task::spawn_blocking(move || std::fs::read(&path)).await {
+                Ok(Ok(bytes)) => bytes,
+                Ok(Err(e)) => return Err(format!("Failed to read {display}: {e}")),
+                Err(e) => return Err(format!("Failed to read {display}: {e}")),
+            };
+            loaded.push((f.filename.clone(), upload_content_type(f), bytes));
+        }
+        let parts: Vec<(&str, &str, &[u8])> = loaded
+            .iter()
+            .map(|(name, ct, bytes)| (name.as_str(), ct.as_str(), bytes.as_slice()))
+            .collect();
+        let total_bytes: usize = loaded.iter().map(|f| f.2.len()).sum();
+        let boundary = format!("----AetherBoundary{nonce}{:x}", total_bytes);
+        let body = build_message_multipart_body(&payload, &boundary, &parts);
+        let rb = self
+            .authed(
+                reqwest::Method::POST,
+                &format!("/channels/{channel_id}/messages"),
+            )
+            .header("Origin", endpoints::ORIGIN)
+            .header(
+                "Content-Type",
+                format!("multipart/form-data; boundary={boundary}"),
+            )
+            .body(body);
+        let resp = Self::send_with_retry(rb).await?;
+        let result = error_for_status(resp).await;
+        if let Err(e) = &result {
+            tracing::warn!("POST /channels/{channel_id}/messages (upload) failed: {e}");
+        }
+        let body = result?;
         serde_json::from_value(body).map_err(|e| format!("bad message payload: {e}"))
     }
 
@@ -1940,6 +2018,87 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Best-effort MIME type for an upload when the caller did not provide one.
+fn upload_content_type(f: &OutgoingFile) -> String {
+    if let Some(ct) = f.content_type.as_deref().filter(|s| !s.trim().is_empty()) {
+        return ct.to_string();
+    }
+    let ext = f
+        .filename
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    let guessed = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "rar" => "application/vnd.rar",
+        "7z" => "application/x-7z-compressed",
+        "json" => "application/json",
+        "txt" | "md" | "csv" | "log" => "text/plain",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        _ => "application/octet-stream",
+    };
+    guessed.to_string()
+}
+
+fn escape_multipart_filename(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    for ch in name.chars() {
+        match ch {
+            '"' => out.push_str("%22"),
+            '\r' => out.push_str("%0D"),
+            '\n' => out.push_str("%0A"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+/// Build the multipart/form-data body for `POST /channels/{id}/messages`.
+/// Kept pure so the exact wire shape can be unit-tested without network I/O.
+fn build_message_multipart_body(
+    payload: &Value,
+    boundary: &str,
+    files: &[(&str, &str, &[u8])],
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    let payload_json = serde_json::to_vec(payload).unwrap_or_else(|_| b"{}".to_vec());
+    body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+    body.extend_from_slice(
+        b"Content-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n",
+    );
+    body.extend_from_slice(&payload_json);
+    body.extend_from_slice(b"\r\n");
+    for (idx, (filename, content_type, bytes)) in files.iter().enumerate() {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        body.extend_from_slice(
+            format!(
+                "Content-Disposition: form-data; name=\"files[{idx}]\"; filename=\"{}\"\r\nContent-Type: {content_type}\r\n\r\n",
+                escape_multipart_filename(filename)
+            )
+            .as_bytes(),
+        );
+        body.extend_from_slice(bytes);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    body
+}
+
 async fn error_for_status(resp: reqwest::Response) -> Result<Value, String> {
     let status = resp.status();
     let body: Value = resp.json().await.unwrap_or(Value::Null);
@@ -2186,5 +2345,65 @@ mod tests {
         assert_eq!(query_encode("rocket launch"), "rocket%20launch");
         assert_eq!(query_encode("a&b=c/d"), "a%26b%3Dc%2Fd");
         assert_eq!(query_encode("happy-dog_1.png~"), "happy-dog_1.png~");
+    }
+
+    #[test]
+    fn multipart_body_carries_payload_json_and_files() {
+        let payload = json!({
+            "content": "look",
+            "attachments": [{ "id": 0, "filename": "a b.png" }]
+        });
+        let body = build_message_multipart_body(
+            &payload,
+            "BOUND",
+            &[
+                ("a b.png", "image/png", b"\x89PNG"),
+                ("notes.txt", "text/plain", b"hello"),
+            ],
+        );
+        let text = String::from_utf8_lossy(&body);
+        assert!(text.contains(
+            "--BOUND\r\nContent-Disposition: form-data; name=\"payload_json\"\r\nContent-Type: application/json\r\n\r\n"
+        ));
+        assert!(text.contains("\"content\":\"look\""));
+        assert!(text.contains(
+            "name=\"files[0]\"; filename=\"a b.png\"\r\nContent-Type: image/png\r\n\r\n"
+        ));
+        assert!(text.contains(
+            "name=\"files[1]\"; filename=\"notes.txt\"\r\nContent-Type: text/plain\r\n\r\nhello"
+        ));
+        assert!(text.ends_with("--BOUND--\r\n"));
+        // Binary payload bytes are preserved verbatim in the body.
+        assert!(body.windows(4).any(|w| w == b"\x89PNG"));
+    }
+
+    #[test]
+    fn multipart_filenames_escape_quotes_and_newlines() {
+        assert_eq!(
+            escape_multipart_filename("a\"b\r\nc.txt"),
+            "a%22b%0D%0Ac.txt"
+        );
+    }
+
+    #[test]
+    fn upload_content_type_falls_back_to_extension() {
+        let custom = OutgoingFile {
+            path: std::path::PathBuf::from("x"),
+            filename: "x.bin".into(),
+            content_type: Some("application/x-custom".into()),
+        };
+        assert_eq!(upload_content_type(&custom), "application/x-custom");
+        let png = OutgoingFile {
+            path: std::path::PathBuf::from("x"),
+            filename: "photo.PNG".into(),
+            content_type: None,
+        };
+        assert_eq!(upload_content_type(&png), "image/png");
+        let unknown = OutgoingFile {
+            path: std::path::PathBuf::from("x"),
+            filename: "data.weird".into(),
+            content_type: Some("  ".into()),
+        };
+        assert_eq!(upload_content_type(&unknown), "application/octet-stream");
     }
 }

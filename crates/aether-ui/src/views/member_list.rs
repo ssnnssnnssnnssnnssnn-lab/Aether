@@ -104,7 +104,7 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
         )
     };
     let row_bg = if hovered {
-        theme::CHANNEL_HOVER()
+        theme::over(theme::CHANNEL_HOVER(), theme::CHANNEL_BG())
     } else {
         theme::CHANNEL_BG()
     };

@@ -1,5 +1,7 @@
 //! Events flowing net → UI, and commands flowing UI → net.
 
+use std::path::PathBuf;
+
 use aether_models::{
     Activity, AuthSession, Channel, CustomStatus, Guild, Member, Message,
     PresenceStatus, ReactionEmoji, Relationship, SafetyHub, User, UserProfile,
@@ -354,6 +356,15 @@ pub struct PollDraftAnswer {
     pub emoji: Option<String>,
 }
 
+/// One local file to upload with a message. The UI resolves the display name
+/// and MIME type; the net actor reads the bytes and builds the multipart body.
+#[derive(Clone, Debug)]
+pub struct OutgoingFile {
+    pub path: PathBuf,
+    pub filename: String,
+    pub content_type: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub enum Command {
     LoginEmail { login: String, password: String },
@@ -387,6 +398,14 @@ pub enum Command {
         content: String,
         /// Message being replied to (adds `message_reference`).
         reply_to: Option<u64>,
+    },
+    /// Send a message with local file attachments (multipart
+    /// `payload_json` + `files[n]`).
+    SendAttachments {
+        channel_id: u64,
+        content: String,
+        reply_to: Option<u64>,
+        files: Vec<OutgoingFile>,
     },
     /// Create a poll message (`POST /channels/{cid}/messages` with `poll`).
     /// `duration` is hours: 1, 4, 8, 24, 72, 168 or 336.

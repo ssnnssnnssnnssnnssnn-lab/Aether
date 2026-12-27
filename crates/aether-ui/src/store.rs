@@ -151,6 +151,104 @@ pub struct GifPreview {
     pub height: u32,
 }
 
+/// Maximum number of files Discord accepts in one message upload.
+pub const MAX_ATTACHMENTS: usize = 10;
+
+/// One file staged in the composer's attachment tray, waiting to be uploaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DraftAttachment {
+    pub path: std::path::PathBuf,
+    pub filename: String,
+    pub size: u64,
+    pub content_type: Option<String>,
+}
+
+impl DraftAttachment {
+    /// Stat a local path and build an upload draft. Directories and missing
+    /// paths are rejected (`None`).
+    pub fn from_path(path: std::path::PathBuf) -> Option<Self> {
+        let meta = std::fs::metadata(&path).ok()?;
+        if !meta.is_file() {
+            return None;
+        }
+        let filename = path.file_name()?.to_string_lossy().to_string();
+        if filename.is_empty() {
+            return None;
+        }
+        let content_type = guess_content_type(&filename).map(str::to_string);
+        Some(Self {
+            path,
+            filename,
+            size: meta.len(),
+            content_type,
+        })
+    }
+}
+
+/// Result counts from staging picked files into a channel's composer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DraftAddOutcome {
+    pub added: usize,
+    pub invalid: usize,
+    pub over_limit: usize,
+}
+
+/// Best-effort MIME type from a file name (used for previews and uploads).
+pub fn guess_content_type(filename: &str) -> Option<&'static str> {
+    let ext = filename
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())?;
+    let ct = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "mp3" => "audio/mpeg",
+        "wav" => "audio/wav",
+        "ogg" => "audio/ogg",
+        "flac" => "audio/flac",
+        "pdf" => "application/pdf",
+        "zip" => "application/zip",
+        "rar" => "application/vnd.rar",
+        "7z" => "application/x-7z-compressed",
+        "json" => "application/json",
+        "txt" | "md" | "csv" | "log" => "text/plain",
+        "html" | "htm" => "text/html",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        _ => return None,
+    };
+    Some(ct)
+}
+
+/// True when a file should be previewed/rendered inline as an image.
+pub fn is_image_file(filename: &str, content_type: Option<&str>) -> bool {
+    if content_type
+        .map(|ct| ct.to_ascii_lowercase().starts_with("image/"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let name = filename.to_ascii_lowercase();
+    [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp"]
+        .iter()
+        .any(|ext| name.ends_with(ext))
+}
+
+/// TextureStore URL key for a local file on disk.
+pub fn local_file_url(path: &std::path::Path) -> String {
+    format!("local:{}", path.to_string_lossy())
+}
+
+/// Inverse of [`local_file_url`].
+pub fn local_file_path(url: &str) -> Option<&str> {
+    url.strip_prefix("local:")
+}
+
 /// DM/group voice or video call phase shown by the call panel.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum CallPhase {
@@ -374,6 +472,9 @@ pub struct Store {
     pub collapsed_categories: HashSet<u64>,
     pub spoilers_revealed: HashSet<u64>,
     pub drafts: HashMap<u64, String>,
+    /// Files staged in each channel's composer (official attachment upload
+    /// tray), cleared once the message is sent.
+    pub draft_attachments: HashMap<u64, Vec<DraftAttachment>>,
     /// Poll interaction state keyed by message id.
     pub poll_states: HashMap<u64, PollUiState>,
     /// "Create a Poll" composer modal state.
@@ -489,6 +590,7 @@ impl Default for Store {
             collapsed_categories: HashSet::new(),
             spoilers_revealed: HashSet::new(),
             drafts: HashMap::new(),
+            draft_attachments: HashMap::new(),
             poll_states: HashMap::new(),
             poll_composer: None,
             self_mute: false,
@@ -1741,6 +1843,54 @@ impl Store {
         }
     }
 
+    /// Stage local files for upload in `channel_id`. Enforces Discord's
+    /// 10-attachment limit and skips directories/missing paths.
+    pub fn add_draft_attachments(
+        &mut self,
+        channel_id: u64,
+        paths: impl IntoIterator<Item = std::path::PathBuf>,
+    ) -> DraftAddOutcome {
+        let list = self.draft_attachments.entry(channel_id).or_default();
+        let mut out = DraftAddOutcome::default();
+        for path in paths {
+            if list.len() >= MAX_ATTACHMENTS {
+                out.over_limit += 1;
+                continue;
+            }
+            match DraftAttachment::from_path(path) {
+                Some(att) => {
+                    list.push(att);
+                    out.added += 1;
+                }
+                None => out.invalid += 1,
+            }
+        }
+        if list.is_empty() {
+            self.draft_attachments.remove(&channel_id);
+        }
+        out
+    }
+
+    pub fn remove_draft_attachment(&mut self, channel_id: u64, index: usize) {
+        let mut empty = false;
+        if let Some(list) = self.draft_attachments.get_mut(&channel_id) {
+            if index < list.len() {
+                list.remove(index);
+            }
+            empty = list.is_empty();
+        }
+        if empty {
+            self.draft_attachments.remove(&channel_id);
+        }
+    }
+
+    pub fn draft_attachments_for(&self, channel_id: u64) -> &[DraftAttachment] {
+        self.draft_attachments
+            .get(&channel_id)
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+    }
+
     pub fn push_toast(&mut self, kind: ToastKind, text: impl Into<String>) {
         // User Settings → Notifications can silence informational toasts.
         if self.suppress_toasts && kind != ToastKind::Error {
@@ -1851,6 +2001,50 @@ pub fn qr_event_into_login(ui: &mut LoginUi, ev: &QrEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_attachments_stage_remove_and_cap_at_ten() {
+        let dir = std::env::temp_dir().join(format!(
+            "aether-draft-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut paths = Vec::new();
+        for i in 0..12 {
+            let p = dir.join(format!("file-{i}.txt"));
+            std::fs::write(&p, format!("payload {i}")).unwrap();
+            paths.push(p);
+        }
+        let mut store = Store::default();
+        let outcome = store.add_draft_attachments(7, paths.clone());
+        assert_eq!(outcome.added, MAX_ATTACHMENTS);
+        assert_eq!(outcome.over_limit, 2);
+        assert_eq!(outcome.invalid, 0);
+        let staged = store.draft_attachments_for(7);
+        assert_eq!(staged.len(), MAX_ATTACHMENTS);
+        assert_eq!(staged[0].filename, "file-0.txt");
+        assert_eq!(staged[0].size, "payload 0".len() as u64);
+        assert_eq!(staged[0].content_type.as_deref(), Some("text/plain"));
+        assert!(is_image_file("photo.PNG", None));
+        assert!(!is_image_file("notes.txt", Some("text/plain")));
+
+        // Remove middle entry; order of the rest is preserved.
+        store.remove_draft_attachment(7, 3);
+        let staged = store.draft_attachments_for(7);
+        assert_eq!(staged.len(), MAX_ATTACHMENTS - 1);
+        assert_eq!(staged[3].filename, "file-4.txt");
+
+        // Missing paths / directories are rejected, not staged.
+        let outcome = store.add_draft_attachments(8, [dir.clone(), dir.join("nope.bin")]);
+        assert_eq!(outcome.added, 0);
+        assert_eq!(outcome.invalid, 2);
+        assert!(store.draft_attachments_for(8).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn quick_reactions_use_most_used_and_fallback() {

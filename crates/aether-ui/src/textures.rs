@@ -68,7 +68,19 @@ impl TextureStore {
                             // Bundled emoji / sticker assets are embedded in the
                             // binary: decode straight from memory instead of HTTP.
                             let res: Option<Arc<Animation>> =
-                                if crate::assets::is_bundle_url(&url) {
+                                if let Some(path) = crate::store::local_file_path(&url) {
+                                    // Local file (composer upload previews, demo
+                                    // attachments): decode from disk on the
+                                    // blocking pool so large photos don't stall
+                                    // other image loads.
+                                    let path = path.to_string();
+                                    tokio::task::spawn_blocking(move || {
+                                        decode_local_file_image(&path)
+                                    })
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                } else if crate::assets::is_bundle_url(&url) {
                                     crate::assets::load_bundle_animation(&url).map(Arc::new)
                                 } else if url.contains("/stickers/")
                                     && url
@@ -156,6 +168,7 @@ impl TextureStore {
 
     /// Upload finished decodes to GPU textures. Cheap; call once per frame.
     pub fn pump(&self, ctx: &Context) {
+        let mut uploaded = false;
         while let Ok((url, anim)) = self.res_rx.try_recv() {
             self.inflight.lock().unwrap().remove(&url);
             let Some(anim) = anim else {
@@ -174,6 +187,10 @@ impl TextureStore {
                 url,
                 Media { handle, anim, current: 0, started: now, last_used: now },
             );
+            uploaded = true;
+        }
+        if uploaded {
+            ctx.request_repaint();
         }
         // Drop animated entries that haven't been painted for a while (e.g.
         // stickers from a closed sticker picker) to release decoded frames.
@@ -262,6 +279,26 @@ fn is_animated_media_url(url: &str) -> bool {
     }
     let path = lower.split(['?', '#']).next().unwrap_or(&lower);
     path.ends_with(".gif") || path.ends_with(".webp")
+}
+
+/// Decode a local image file for previews/demo attachments. Animated
+/// GIF/WebP/APNG keep their frames via the cache decoder; still images go
+/// through the `image` crate and are capped at 800px on the longest side.
+fn decode_local_file_image(path: &str) -> Option<Arc<Animation>> {
+    let bytes = std::fs::read(path).ok()?;
+    if let Ok(anim) = aether_cache::decode_animation(&bytes, 800) {
+        return Some(Arc::new(anim));
+    }
+    let img = image::load_from_memory(&bytes).ok()?;
+    let img = if img.width().max(img.height()) > 800 {
+        img.thumbnail(800, 800)
+    } else {
+        img
+    };
+    let rgba = img.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let color = ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+    Some(Arc::new(Animation::still(color)))
 }
 
 fn tokio_util_runtime() -> tokio::runtime::Runtime {

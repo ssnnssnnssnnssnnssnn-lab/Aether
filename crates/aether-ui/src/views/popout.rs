@@ -223,11 +223,11 @@ fn attach_menu(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                             app.store.popout = None;
                         }
                     } else {
+                        // Official "Upload a File": close the menu and open the
+                        // native multi-select picker (the dialog blocks while
+                        // the user chooses files, so the menu must close first).
                         app.store.popout = None;
-                        app.store.push_toast(
-                            aether_net::ToastKind::Info,
-                            "File attachments are not supported in this build",
-                        );
+                        app.pick_uploads();
                     }
                 }
             }

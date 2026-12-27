@@ -22,7 +22,7 @@ tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
 futures-util = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "gzip", "http2"] }
 moka = { version = "0.12", features = ["future"] }
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 flume = { version = "0.12", features = ["async"] }
 keyring = { version = "4", features = ["v1"] }
 eframe = { version = "0.32.3", default-features = false, features = ["default_fonts", "glow"] }

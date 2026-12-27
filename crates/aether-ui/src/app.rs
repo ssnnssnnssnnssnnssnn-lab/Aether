@@ -261,6 +261,93 @@ impl AetherApp {
                 store.selected_guild = Some(demo::GUILD_HQ);
                 store.selected_channel = Some(demo::GENERAL);
             }
+            if ui.split(',').any(|f| f == "attachments") {
+                // Review state: composer attachment tray with a photo and
+                // several file types staged for upload.
+                store.selected_guild = Some(demo::GUILD_HQ);
+                store.selected_channel = Some(demo::GENERAL);
+                let dir = std::env::temp_dir().join("aether-demo-uploads");
+                let _ = std::fs::create_dir_all(&dir);
+                let photo = dir.join("screenshot.png");
+                let _ = std::fs::write(&photo, include_bytes!("../assets/file_types/code.png"));
+                let notes = dir.join("release-notes.txt");
+                let _ = std::fs::write(&notes, "Aether release notes\n");
+                let spec = dir.join("design-spec.pdf");
+                let _ = std::fs::write(&spec, b"%PDF-1.4 demo");
+                let archive = dir.join("logs.zip");
+                let _ = std::fs::write(&archive, b"PK\x03\x04demo");
+                let audio = dir.join("voice-memo.mp3");
+                let _ = std::fs::write(&audio, b"ID3demo");
+                store.add_draft_attachments(
+                    demo::GENERAL,
+                    [photo, notes, spec, archive, audio],
+                );
+            }
+            if ui.split(',').any(|f| f == "filemsg") {
+                // Review state: sent message with an inline image plus
+                // official non-image file attachment cards.
+                store.selected_guild = Some(demo::GUILD_HQ);
+                store.selected_channel = Some(demo::GENERAL);
+                let dir = std::env::temp_dir().join("aether-demo-uploads");
+                let _ = std::fs::create_dir_all(&dir);
+                let photo = dir.join("screenshot.png");
+                let _ = std::fs::write(&photo, include_bytes!("../assets/file_types/code.png"));
+                let spec = dir.join("design-spec.pdf");
+                let _ = std::fs::write(&spec, b"%PDF-1.4 demo");
+                let archive = dir.join("release-build.zip");
+                let _ = std::fs::write(&archive, b"PK\x03\x04demo");
+                let me = store.me.clone().unwrap_or_default();
+                let now_nanos = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos() as u64)
+                    .unwrap_or(1);
+                let attachments = vec![
+                    aether_models::Attachment {
+                        id: now_nanos,
+                        filename: "screenshot.png".into(),
+                        url: crate::store::local_file_url(&photo),
+                        proxy_url: None,
+                        size: 4_096,
+                        width: Some(144),
+                        height: Some(192),
+                        content_type: Some("image/png".into()),
+                    },
+                    aether_models::Attachment {
+                        id: now_nanos + 1,
+                        filename: "design-spec.pdf".into(),
+                        url: crate::store::local_file_url(&spec),
+                        proxy_url: None,
+                        size: 2_452_224,
+                        width: None,
+                        height: None,
+                        content_type: Some("application/pdf".into()),
+                    },
+                    aether_models::Attachment {
+                        id: now_nanos + 2,
+                        filename: "release-build.zip".into(),
+                        url: crate::store::local_file_url(&archive),
+                        proxy_url: None,
+                        size: 742,
+                        width: None,
+                        height: None,
+                        content_type: Some("application/zip".into()),
+                    },
+                ];
+                store
+                    .messages
+                    .entry(demo::GENERAL)
+                    .or_default()
+                    .push(Message {
+                        id: now_nanos,
+                        channel_id: demo::GENERAL,
+                        author: me,
+                        content: "Here's the build with the design spec and a screenshot:"
+                            .into(),
+                        timestamp: chrono::Utc::now(),
+                        attachments,
+                        ..Default::default()
+                    });
+            }
             if ui.split(',').any(|f| f == "delete") {
                 // Review state: message feed + the Delete Message dialog for
                 // another member's message (allowed via the Admin role).
@@ -876,6 +963,126 @@ impl AetherApp {
             self.note_thread_activity(channel_id, mid);
         } else {
             self.command(Command::SendMessage { channel_id, content, reply_to });
+        }
+        self.store.draft_replies.remove(&channel_id);
+    }
+
+    /// Open the native multi-select file picker and stage the chosen files in
+    /// the active channel's composer attachment tray.
+    pub fn pick_uploads(&mut self) {
+        let Some(channel_id) = self.store.selected_channel else {
+            return;
+        };
+        let paths = crate::file_picker::pick_files();
+        if paths.is_empty() {
+            return;
+        }
+        let outcome = self.store.add_draft_attachments(channel_id, paths);
+        if outcome.over_limit > 0 {
+            self.store.push_toast(
+                ToastKind::Info,
+                "You can only attach up to 10 files at a time.",
+            );
+        }
+        if outcome.invalid > 0 {
+            self.store.push_toast(
+                ToastKind::Error,
+                "Some files could not be added.",
+            );
+        }
+    }
+
+    /// Send a message with the staged local files. In demo mode the message
+    /// is created locally (with `local:` URLs so previews render from disk);
+    /// live sessions upload via multipart form-data.
+    pub fn send_attachments(
+        &mut self,
+        channel_id: u64,
+        content: String,
+        reply_to: Option<u64>,
+        files: Vec<crate::store::DraftAttachment>,
+    ) {
+        let content = crate::autocomplete::convert_mentions(&self.store, channel_id, &content);
+        self.store.draft_attachments.remove(&channel_id);
+        if files.is_empty() {
+            self.send_message(channel_id, content, reply_to);
+            return;
+        }
+        if self.store.demo {
+            let me = self.store.me.clone().unwrap_or_default();
+            let referenced = reply_to.and_then(|rid| {
+                self.store
+                    .messages
+                    .get(&channel_id)
+                    .and_then(|list| list.iter().find(|m| m.id == rid))
+                    .cloned()
+            });
+            let now_nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos() as u64)
+                .unwrap_or(1);
+            let attachments = files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| {
+                    let (width, height) = if crate::store::is_image_file(
+                        &f.filename,
+                        f.content_type.as_deref(),
+                    ) {
+                        image::image_dimensions(&f.path)
+                            .map(|(w, h)| (Some(w), Some(h)))
+                            .unwrap_or((None, None))
+                    } else {
+                        (None, None)
+                    };
+                    aether_models::Attachment {
+                        id: now_nanos.wrapping_add(i as u64),
+                        filename: f.filename.clone(),
+                        url: crate::store::local_file_url(&f.path),
+                        proxy_url: None,
+                        size: f.size,
+                        width,
+                        height,
+                        content_type: f.content_type.clone(),
+                    }
+                })
+                .collect();
+            let msg = Message {
+                id: now_nanos,
+                channel_id,
+                author: me,
+                content,
+                timestamp: chrono::Utc::now(),
+                kind: if reply_to.is_some() { 19 } else { 0 },
+                message_reference: reply_to.map(|rid| aether_models::MessageReference {
+                    kind: 0,
+                    channel_id: Some(channel_id),
+                    guild_id: self.store.selected_guild,
+                    message_id: Some(rid),
+                }),
+                referenced_message: referenced.map(Box::new),
+                attachments,
+                ..Default::default()
+            };
+            let mid = msg.id;
+            self.store.messages.entry(channel_id).or_default().push(msg);
+            self.store.set_last_message(channel_id, mid);
+            self.note_thread_activity(channel_id, mid);
+        } else {
+            let outgoing = files
+                .into_iter()
+                .map(|f| aether_net::events::OutgoingFile {
+                    path: f.path,
+                    filename: f.filename,
+                    content_type: f.content_type,
+                })
+                .collect();
+            self.command(Command::SendAttachments {
+                channel_id,
+                content,
+                reply_to,
+                files: outgoing,
+            });
         }
         self.store.draft_replies.remove(&channel_id);
     }

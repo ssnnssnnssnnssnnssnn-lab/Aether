@@ -722,6 +722,22 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
 }
 
+/// Composite a (possibly translucent, premultiplied) colour over an opaque
+/// background. egui paints translucent tokens like `CHANNEL_ACTIVE()` and
+/// `CHANNEL_HOVER()` with normal alpha blending, but places that need to
+/// *erase* or cover what's underneath (avatar status cutouts, hover fills used
+/// as avatar backgrounds) need the equivalent opaque colour.
+pub fn over(fg: Color32, bg: Color32) -> Color32 {
+    let a = fg.a() as u32;
+    let inv = 255 - a;
+    let blend = |f: u8, b: u8| (f as u32 + (b as u32 * inv + 127) / 255).min(255) as u8;
+    Color32::from_rgb(
+        blend(fg.r(), bg.r()),
+        blend(fg.g(), bg.g()),
+        blend(fg.b(), bg.b()),
+    )
+}
+
 /// Fill `rect` with a rounded-rectangle vertical gradient: solid `top` until
 /// `stop_y`, then a linear gradient to `bottom` at the rect's bottom edge.
 /// Implemented as a triangle fan with per-vertex colours so rounded corners
@@ -1422,5 +1438,25 @@ mod tests {
         assert_eq!(ThemePreference::System.base(false), ThemeBase::Light);
         assert_eq!(ThemePreference::from_key("onyx"), Some(ThemePreference::Onyx));
         assert_eq!(ThemePreference::System.as_key(), "system");
+    }
+
+    #[test]
+    fn over_composites_premultiplied_overlays_to_opaque_colors() {
+        let bg = Color32::from_rgb(0x32, 0x33, 0x39);
+        // Transparent leaves the background untouched.
+        assert_eq!(over(Color32::TRANSPARENT, bg), bg);
+        // Opaque foreground replaces the background.
+        let fg = Color32::from_rgb(0x10, 0x20, 0x30);
+        assert_eq!(over(fg, bg), fg);
+        // Premultiplied translucent grey over dark bg: out = fg + bg*(1-a).
+        let layer = modc(61);
+        let out = over(layer, bg);
+        assert_eq!(out.a(), 255);
+        let inv = 255u32 - 61;
+        let expect = |f: u8, b: u8| (f as u32 + (b as u32 * inv + 127) / 255) as u8;
+        assert_eq!(out.r(), expect(layer.r(), 0x32));
+        assert_eq!(out.g(), expect(layer.g(), 0x33));
+        assert_eq!(out.b(), expect(layer.b(), 0x39));
+        assert_ne!(out, bg);
     }
 }
