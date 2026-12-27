@@ -48,13 +48,25 @@ const APP_SPINNER_PNG: &[u8] = include_bytes!("../../assets/loading/app_spinner_
 const STATUS_ICON_PNG: &[u8] = include_bytes!("../../assets/loading/status_icon.png");
 
 /// `--background-base-lowest` in the official dark theme.
-pub const BG: Color32 = theme::c(0x121214);
+#[allow(non_snake_case)]
+pub fn BG() -> Color32 {
+    theme::raw(0x121214)
+}
 /// `--text-subtle` in the official dark theme.
-const TITLE_COLOR: Color32 = theme::c(0xabacb2);
+#[allow(non_snake_case)]
+fn TITLE_COLOR() -> Color32 {
+    theme::raw(0xabacb2)
+}
 /// `--text-default` in the official dark theme.
-const BODY_COLOR: Color32 = theme::c(0xefeff1);
+#[allow(non_snake_case)]
+fn BODY_COLOR() -> Color32 {
+    theme::raw(0xefeff1)
+}
 /// `--text-link` in the official dark theme.
-const LINK_COLOR: Color32 = theme::c(0x4d96ee);
+#[allow(non_snake_case)]
+fn LINK_COLOR() -> Color32 {
+    theme::raw(0x4d96ee)
+}
 
 /// `.container_oDjP9R video, img { width: 200px; height: 200px }`.
 pub const SPINNER_PX: f32 = 200.0;
@@ -621,9 +633,9 @@ impl LoadingState {
                 ui.set_min_size(screen.size());
                 let p = ui.painter().with_clip_rect(screen);
                 let bg = if fade_ms.is_some() {
-                    with_alpha(BG, container_a)
+                    with_alpha(BG(), container_a)
                 } else {
-                    BG
+                    BG()
                 };
                 p.rect_filled(screen, 0.0, bg);
 
@@ -668,7 +680,7 @@ impl LoadingState {
                         Align2::CENTER_CENTER,
                         "Did you know",
                         title_font.clone(),
-                        with_alpha(TITLE_COLOR, content_a),
+                        with_alpha(TITLE_COLOR(), content_a),
                     );
                     // Official `.tip`: 16px/400, 20px line-height, 300px wide.
                     for (i, line) in self.body_lines.iter().enumerate() {
@@ -681,7 +693,7 @@ impl LoadingState {
                             Align2::CENTER_CENTER,
                             line,
                             body_font.clone(),
-                            with_alpha(BODY_COLOR, content_a),
+                            with_alpha(BODY_COLOR(), content_a),
                         );
                     }
                 }
@@ -698,7 +710,7 @@ impl LoadingState {
                         Align2::CENTER_CENTER,
                         PROBLEMS_TEXT,
                         problems_font.clone(),
-                        with_alpha(BODY_COLOR, footer_alpha),
+                        with_alpha(BODY_COLOR(), footer_alpha),
                     );
 
                     let measure = |s: &str| -> f32 {
@@ -737,7 +749,7 @@ impl LoadingState {
                         let resp = ui.interact(rect, Id::new(("loading-link", url)), Sense::click());
                         let hover = fade_ms.is_none() && resp.hovered();
                         let alpha = footer_alpha * if hover { 0.8 } else { 1.0 };
-                        let color = with_alpha(LINK_COLOR, alpha);
+                        let color = with_alpha(LINK_COLOR(), alpha);
                         if hover {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
@@ -889,8 +901,8 @@ mod tests {
         assert_eq!(icon.dimensions(), (112, 112));
         assert_eq!(icon.get_pixel(0, 0).0[3], 0);
         assert!(icon.pixels().any(|p| p.0[3] > 200 && p.0[0] == 255));
-        // LINK_COLOR = --text-link computed from official dark theme oklab.
-        assert_eq!((LINK_COLOR.r(), LINK_COLOR.g(), LINK_COLOR.b()), (0x4d, 0x96, 0xee));
+        // LINK_COLOR() = --text-link computed from official dark theme oklab.
+        assert_eq!((LINK_COLOR().r(), LINK_COLOR().g(), LINK_COLOR().b()), (0x4d, 0x96, 0xee));
     }
 
     #[test]

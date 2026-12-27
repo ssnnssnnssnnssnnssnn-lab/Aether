@@ -39,7 +39,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 "Add a Server",
                 egui::FontId::proportional(20.0),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             let close = Rect::from_center_size(
                 Pos2::new(card.right() - 26.0, card.top() + 28.0),
@@ -50,7 +50,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             if cresp.hovered() {
                 theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
             }
-            draw(ui.painter(), Icon::Close, close.shrink(6.0), theme::TEXT_MUTED, 1.8);
+            draw(ui.painter(), Icon::Close, close.shrink(6.0), theme::TEXT_MUTED(), 1.8);
             if cresp.clicked() && !app.add_server_busy {
                 app.add_server_open = false;
             }
@@ -60,14 +60,14 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 "Join a Server",
                 egui::FontId::proportional(15.0),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
             ui.painter().text(
                 Pos2::new(card.left() + 24.0, card.top() + 88.0),
                 Align2::LEFT_TOP,
                 "Enter an invite link or code below to join an existing server.",
                 egui::FontId::proportional(12.5),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
 
             let input = Rect::from_min_size(
@@ -93,10 +93,10 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     .id(Id::new("invite-input"))
                     .hint_text(
                         egui::RichText::new("https://discord.gg/…  or  invite code")
-                            .color(theme::TEXT_FAINT),
+                            .color(theme::TEXT_FAINT()),
                     )
                     .font(egui::FontId::proportional(14.0))
-                    .text_color(theme::TEXT_BRIGHT)
+                    .text_color(theme::TEXT_BRIGHT())
                     .frame(false)
                     .interactive(!app.add_server_busy),
             );
@@ -125,7 +125,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_TOP,
                     "Joining server…",
                     egui::FontId::proportional(12.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
             }
 
@@ -153,7 +153,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 cancel,
                 "Cancel",
                 theme::c(0x4e5058),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
                 4.0,
                 14.0,
             ) && !app.add_server_busy

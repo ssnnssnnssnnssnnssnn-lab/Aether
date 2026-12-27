@@ -20,7 +20,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
             Align2::LEFT_TOP,
             "DMs don't have a member list",
             egui::FontId::proportional(12.0),
-            theme::TEXT_MUTED,
+            theme::sidebar_text_muted(),
         );
         return;
     };
@@ -41,7 +41,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                     Align2::LEFT_TOP,
                     "No members loaded yet",
                     egui::FontId::proportional(12.0),
-                    theme::TEXT_MUTED,
+                    theme::sidebar_text_muted(),
                 );
             }
             for (title, members, online) in &sections {
@@ -63,7 +63,7 @@ fn section_header(ui: &mut egui::Ui, label: &str, count: usize) {
         Align2::LEFT_CENTER,
         format!("{label} — {count}"),
         egui::FontId::proportional(11.0),
-        theme::TEXT_MUTED,
+        theme::sidebar_text_muted(),
     );
 }
 
@@ -75,8 +75,8 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
         ROW_H,
         8.0,
         false,
-        theme::CHANNEL_HOVER,
-        theme::CHANNEL_ACTIVE,
+        theme::CHANNEL_HOVER(),
+        theme::CHANNEL_ACTIVE(),
     );
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
 
@@ -92,11 +92,21 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
     };
     // Official member list: offline rows are rendered at 30% opacity and
     // restore full opacity on hover (`.offline{opacity:.3}` / `:hover{opacity:1}`).
-    let dim = if online || hovered { 1.0 } else { 0.3 };
-    let row_bg = if hovered {
-        theme::CHANNEL_HOVER
+    let dim = if online {
+        1.0
     } else {
-        theme::CHANNEL_BG
+        theme::animate_f32(
+            ui.ctx(),
+            resp.id.with("offline-opacity"),
+            if hovered { 1.0 } else { 0.3 },
+            150.0,
+            theme::Easing::EaseOut,
+        )
+    };
+    let row_bg = if hovered {
+        theme::CHANNEL_HOVER()
+    } else {
+        theme::CHANNEL_BG()
     };
     avatar_with_opacity(
         ui.painter(),
@@ -111,9 +121,9 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
     let name_color = if online {
         app.store
             .member_display_color(guild_id, m)
-            .unwrap_or(theme::TEXT_NORMAL)
+            .unwrap_or(theme::sidebar_text_normal())
     } else {
-        theme::TEXT_NORMAL
+        theme::sidebar_text_normal()
     }
     .gamma_multiply(dim);
     // Discord stacks the activity / custom status *below* the name (two lines
@@ -145,7 +155,7 @@ fn member_row(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64, m: &aether_
                 Align2::LEFT_CENTER,
                 &activity,
                 11.0,
-                theme::TEXT_FAINT.gamma_multiply(dim),
+                theme::sidebar_text_faint().gamma_multiply(dim),
                 max_w - 1.0,
             );
         }

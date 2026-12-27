@@ -12,7 +12,10 @@ public class ScanLayoutStrings extends GhidraScript {
             "--custom-channel-header-height",
             "--custom-channel-textarea-text-area-height",
             "--guildbar-avatar-size",
-            "--chat-avatar-size"
+            "--chat-avatar-size",
+            "transition:background-color",
+            "transition: box-shadow",
+            "cubic-bezier("
         };
         int hits = 0;
         Listing listing = currentProgram.getListing();

@@ -131,7 +131,7 @@ pub fn extras_blocks(
             ctx,
             bio,
             13.5,
-            theme::TEXT_NORMAL,
+            theme::TEXT_NORMAL(),
             width - 4.0,
         ));
         blocks.push(Block::Gap(2.0));
@@ -159,7 +159,7 @@ pub fn extras_blocks(
                 blocks.push(Block::Line {
                     text: parts.join("  •  "),
                     size: 12.0,
-                    color: theme::TEXT_MUTED,
+                    color: theme::TEXT_MUTED(),
                 });
                 if mg > 0 {
                     let names: Vec<String> = p
@@ -173,7 +173,7 @@ pub fn extras_blocks(
                             ctx,
                             &names.join(", "),
                             12.5,
-                            theme::TEXT_NORMAL,
+                            theme::TEXT_NORMAL(),
                             width - 4.0,
                         ));
                     }
@@ -201,7 +201,7 @@ pub fn extras_blocks(
             blocks.push(Block::Line {
                 text: since,
                 size: 13.0,
-                color: theme::TEXT_NORMAL,
+                color: theme::TEXT_NORMAL(),
             });
         }
     }
@@ -214,7 +214,7 @@ pub fn extras_blocks(
                 blocks.push(Block::Line {
                     text: since,
                     size: 13.0,
-                    color: theme::TEXT_NORMAL,
+                    color: theme::TEXT_NORMAL(),
                 });
             }
         }

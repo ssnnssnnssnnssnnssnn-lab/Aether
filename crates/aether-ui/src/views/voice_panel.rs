@@ -17,7 +17,10 @@ use super::user_panel;
 
 /// Height of the voice-connected panel (header + 26px action row).
 pub const VOICE_H: f32 = 72.0;
-const CARD_BG: Color32 = theme::c(0x36373e);
+#[allow(non_snake_case)]
+fn CARD_BG() -> Color32 {
+    theme::sidebar_card_bg()
+}
 
 pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
     if app.store.mode != crate::store::Mode::Main {
@@ -58,7 +61,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 se: 0,
             };
             p.add(egui::Shape::Rect(egui::epaint::RectShape::filled(
-                rect, cr, CARD_BG,
+                rect, cr, CARD_BG(),
             )));
             p.rect_stroke(
                 rect,
@@ -98,7 +101,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 &channel_name,
                 12.0,
-                theme::TEXT_MUTED,
+                theme::sidebar_text_muted(),
                 max_w,
             );
 
@@ -117,7 +120,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 OfficialIcon::Waveform,
                 signal_c,
                 18.0,
-                theme::TEXT_MUTED,
+                theme::sidebar_text_muted(),
             );
             draw_at(
                 &p,
@@ -127,7 +130,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 if hangup_r.hovered() {
                     Color32::WHITE
                 } else {
-                    theme::TEXT_MUTED
+                    theme::sidebar_text_muted()
                 },
             );
 
@@ -156,8 +159,8 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 .interact(btn(3), Id::new("voice-panel-sound"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
 
-            let btn_bg = theme::c(0x404249);
-            let btn_hover = theme::c(0x4b4d55);
+            let btn_bg = theme::sidebar_btn_bg();
+            let btn_hover = theme::sidebar_btn_hover();
             for (i, r) in [
                 (0usize, &video_r),
                 (1, &screen_r),

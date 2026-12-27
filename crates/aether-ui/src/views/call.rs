@@ -399,7 +399,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::CENTER_CENTER,
                 "INCOMING CALL",
                 FontId::proportional(11.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
             let av = Rect::from_center_size(
                 Pos2::new(card.center().x, card.top() + 84.0),
@@ -442,7 +442,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::CENTER_CENTER,
                 subtitle,
                 FontId::proportional(13.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
 
             let btn_y = card.bottom() - 54.0;

@@ -16,6 +16,7 @@ pub mod assets;
 pub mod autocomplete;
 pub mod demo;
 pub mod display_name;
+pub mod hover_anim;
 pub mod icons;
 pub mod markdown;
 pub mod markdown_probe;

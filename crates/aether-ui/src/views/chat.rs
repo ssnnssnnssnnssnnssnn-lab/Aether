@@ -114,7 +114,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
     let header_bg = if in_call {
         Color32::BLACK
     } else {
-        theme::CHAT_BG
+        theme::CHAT_BG()
     };
     ui.painter().rect_filled(rect, 0.0, header_bg);
     if !in_call {
@@ -140,14 +140,14 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Pos2::new(rect.right() - 16.0 - search_w, cy - 12.0),
         Vec2::new(search_w, 24.0),
     );
-    theme::round_rect(ui.painter(), search_rect, 4.0, theme::INPUT_BG);
+    theme::round_rect(ui.painter(), search_rect, 4.0, theme::INPUT_BG());
     let search_resp = ui.put(
         search_rect.shrink2(Vec2::new(8.0, 2.0)),
         egui::TextEdit::singleline(&mut app.store.search_query)
             .id(Id::new("header-search"))
-            .hint_text(egui::RichText::new("Search").color(theme::TEXT_FAINT))
+            .hint_text(egui::RichText::new("Search").color(theme::TEXT_FAINT()))
             .font(egui::FontId::proportional(13.0))
-            .text_color(theme::TEXT_BRIGHT)
+            .text_color(theme::TEXT_BRIGHT())
             .frame(false),
     );
     if search_resp.has_focus() {
@@ -220,9 +220,20 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     && app.store.call.as_ref().is_some_and(|c| c.video))
                     || (*icon == Icon::Phone
                         && app.store.call.as_ref().is_some_and(|c| !c.video))));
-        let fg = if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED };
-        if resp.hovered() {
-            theme::round_rect(ui.painter(), r, 4.0, theme::c(0x3a3c42));
+        let fg = if active { theme::TEXT_BRIGHT() } else { theme::TEXT_MUTED() };
+        let hover_bg = theme::animate_color(
+            ui.ctx(),
+            resp.id.with("hover-bg"),
+            if resp.hovered() {
+                theme::c(0x3a3c42)
+            } else {
+                Color32::TRANSPARENT
+            },
+            150.0,
+            theme::Easing::EaseOut,
+        );
+        if hover_bg.a() > 0 {
+            theme::round_rect(ui.painter(), r, 4.0, hover_bg);
         }
         draw(ui.painter(), *icon, r.shrink(5.0), fg, 2.0);
         let resp = resp.on_hover_text(*tip);
@@ -338,7 +349,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     Align2::LEFT_CENTER,
                     &ch.display_name(),
                     15.5,
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                     max_w,
                 );
                 let me_id = app.store.me.as_ref().map(|m| m.id);
@@ -350,7 +361,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     Align2::LEFT_CENTER,
                     &sub,
                     11.5,
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                     max_w,
                 );
                 right_edge = name_rect.right();
@@ -361,8 +372,19 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 );
                 let resp = ui.interact(hit, Id::new("group-dm-header"), Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.hovered() {
-                    theme::round_rect(ui.painter(), hit, 4.0, theme::rgba(0xffffff, 10));
+                let bg = theme::animate_color(
+                    ui.ctx(),
+                    resp.id.with("hover-bg"),
+                    if resp.hovered() {
+                        theme::rgba(0xffffff, 10)
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                    150.0,
+                    theme::Easing::EaseOut,
+                );
+                if bg.a() > 0 {
+                    theme::round_rect(ui.painter(), hit, 4.0, bg);
                 }
                 let resp = resp.on_hover_text("View Group");
                 if resp.clicked() {
@@ -399,7 +421,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                         user.display_name(),
                         user.display_name_styles.as_ref(),
                         15.5,
-                        theme::TEXT_BRIGHT,
+                        theme::TEXT_BRIGHT(),
                         Some(max_w),
                     );
                     let sub_x = (nr.right() + 10.0).min(content_right - 24.0);
@@ -409,7 +431,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                         Align2::LEFT_CENTER,
                         &sub,
                         13.0,
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                         (content_right - sub_x).max(20.0),
                     );
                     nr
@@ -422,7 +444,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                         user.display_name(),
                         user.display_name_styles.as_ref(),
                         15.5,
-                        theme::TEXT_BRIGHT,
+                        theme::TEXT_BRIGHT(),
                         Some(max_w),
                     );
                     theme::text_fit(
@@ -431,7 +453,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                         Align2::LEFT_CENTER,
                         &sub,
                         11.5,
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                         max_w,
                     );
                     nr
@@ -445,8 +467,19 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 );
                 let resp = ui.interact(hit, Id::new("dm-header-profile"), Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.hovered() {
-                    theme::round_rect(ui.painter(), hit, 4.0, theme::rgba(0xffffff, 10));
+                let bg = theme::animate_color(
+                    ui.ctx(),
+                    resp.id.with("hover-bg"),
+                    if resp.hovered() {
+                        theme::rgba(0xffffff, 10)
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                    150.0,
+                    theme::Easing::EaseOut,
+                );
+                if bg.a() > 0 {
+                    theme::round_rect(ui.painter(), hit, 4.0, bg);
                 }
                 let resp = resp.on_hover_text("View Profile");
                 if resp.clicked() {
@@ -461,7 +494,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                     Align2::LEFT_CENTER,
                     ch.display_name(),
                     egui::FontId::proportional(15.5),
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                 );
             }
         } else if ch.is_thread() {
@@ -476,7 +509,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 ui.painter(),
                 Icon::Hash,
                 Rect::from_center_size(Pos2::new(x + 8.0, cy - 1.0), Vec2::splat(18.0)),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
                 2.0,
             );
             x += 22.0;
@@ -485,7 +518,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 Align2::LEFT_CENTER,
                 parent,
                 egui::FontId::proportional(15.5),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
             x = p_rect.right() + 6.0;
             ui.painter().text(
@@ -493,14 +526,14 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 Align2::LEFT_CENTER,
                 "›",
                 egui::FontId::proportional(16.0),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
             );
             x += 12.0;
             draw(
                 ui.painter(),
                 Icon::Threads,
                 Rect::from_center_size(Pos2::new(x + 8.0, cy - 1.0), Vec2::splat(18.0)),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
                 1.8,
             );
             x += 22.0;
@@ -511,21 +544,21 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 Align2::LEFT_CENTER,
                 &ch.display_name(),
                 15.5,
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
                 max_w,
             );
             let count = ch.message_count();
             let count_text = format!("{} {}", count, if count == 1 { "message" } else { "messages" });
             let info_x = name_rect.right() + 12.0;
             if info_x + 56.0 < content_right {
-                theme::vdivider(ui.painter(), info_x - 6.0, cy - 10.0, cy + 10.0, theme::DIVIDER);
+                theme::vdivider(ui.painter(), info_x - 6.0, cy - 10.0, cy + 10.0, theme::DIVIDER());
                 theme::text_fit(
                     ui.painter(),
                     Pos2::new(info_x, cy - 1.0),
                     Align2::LEFT_CENTER,
                     &count_text,
                     12.5,
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                     content_right - info_x,
                 );
             }
@@ -538,7 +571,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 ui.painter(),
                 if ch.is_voice() { Icon::Speaker } else { Icon::Hash },
                 icon_r,
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
                 2.0,
             );
             let name_x = rect.left() + 40.0;
@@ -554,21 +587,21 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
                 Align2::LEFT_CENTER,
                 name,
                 name_font,
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             if let Some(topic) = ch.topic.clone() {
                 let topic = topic.replace('\n', " ");
                 let div_x = name_rect.right() + 8.0;
                 let topic_x = div_x + 8.0;
                 if !topic.is_empty() && topic_x + 48.0 < content_right {
-                    theme::vdivider(ui.painter(), div_x, cy - 10.0, cy + 10.0, theme::DIVIDER);
+                    theme::vdivider(ui.painter(), div_x, cy - 10.0, cy + 10.0, theme::DIVIDER());
                     theme::text_fit(
                         ui.painter(),
                         Pos2::new(topic_x, cy - 1.0),
                         Align2::LEFT_CENTER,
                         &topic,
                         13.0,
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                         content_right - topic_x,
                     );
                 }
@@ -582,7 +615,7 @@ pub fn header(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             Align2::LEFT_CENTER,
             "Friends",
             egui::FontId::proportional(15.5),
-            theme::TEXT_BRIGHT,
+            theme::TEXT_BRIGHT(),
         );
     }
 }
@@ -598,13 +631,13 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
             ui.label(
                 egui::RichText::new("No one's around to play with Wumpus.")
                     .size(17.0)
-                    .color(theme::TEXT_BRIGHT),
+                    .color(theme::TEXT_BRIGHT()),
             );
             ui.add_space(8.0);
             ui.label(
                 egui::RichText::new("Select a channel or DM to start chatting.")
                     .size(13.5)
-                    .color(theme::TEXT_MUTED),
+                    .color(theme::TEXT_MUTED()),
             );
         });
         return;
@@ -634,10 +667,10 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
             } else {
                 "Messages failed to load."
             };
-            ui.label(egui::RichText::new(title).size(16.0).color(theme::TEXT_BRIGHT));
+            ui.label(egui::RichText::new(title).size(16.0).color(theme::TEXT_BRIGHT()));
             if !access {
                 ui.add_space(6.0);
-                ui.label(egui::RichText::new(err).size(13.0).color(theme::TEXT_MUTED));
+                ui.label(egui::RichText::new(err).size(13.0).color(theme::TEXT_MUTED()));
             }
         });
         return;
@@ -714,7 +747,7 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
                     Align2::LEFT_CENTER,
                     text,
                     egui::FontId::proportional(12.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 ui.add_space(4.0);
             }
@@ -729,7 +762,7 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
                     inner,
                     "Load earlier messages",
                     theme::c(0x4e5058),
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                     4.0,
                     13.0,
                 ) {
@@ -758,7 +791,7 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
                     Align2::LEFT_TOP,
                     format!("Welcome to #{}", name),
                     egui::FontId::proportional(28.0),
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                 );
                 ui.add_space(36.0);
                 ui.painter().text(
@@ -766,7 +799,7 @@ fn messages(app: &mut AetherApp, ui: &mut egui::Ui, max_height: f32) {
                     Align2::LEFT_TOP,
                     format!("This is the start of the #{} channel. {} ", name, dt.format("%B %-d, %Y")),
                     egui::FontId::proportional(13.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 ui.add_space(24.0);
             }
@@ -857,20 +890,20 @@ fn divider_row(ui: &mut egui::Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 24.0), Sense::hover());
     let text_size = theme::measure(ui.painter(), label, egui::FontId::proportional(11.5));
     let cx = rect.center().x;
-    theme::hdivider(ui.painter(), rect.center().y, rect.left() + 16.0, cx - text_size.x / 2.0 - 8.0, theme::DIVIDER);
-    theme::hdivider(ui.painter(), rect.center().y, cx + text_size.x / 2.0 + 8.0, rect.right() - 16.0, theme::DIVIDER);
+    theme::hdivider(ui.painter(), rect.center().y, rect.left() + 16.0, cx - text_size.x / 2.0 - 8.0, theme::DIVIDER());
+    theme::hdivider(ui.painter(), rect.center().y, cx + text_size.x / 2.0 + 8.0, rect.right() - 16.0, theme::DIVIDER());
     theme::round_rect(
         ui.painter(),
         Rect::from_center_size(rect.center(), Vec2::new(text_size.x + 16.0, 18.0)),
         9.0,
-        theme::CHAT_BG,
+        theme::CHAT_BG(),
     );
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
         egui::FontId::proportional(11.5),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 }
 
@@ -1107,7 +1140,7 @@ fn render_gif_inline(app: &mut AetherApp, ui: &mut egui::Ui, g: &GifMedia, max_w
             Align2::CENTER_CENTER,
             "loading media…",
             12.0,
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
     }
 }
@@ -1124,8 +1157,9 @@ fn render_gif_inline(app: &mut AetherApp, ui: &mut egui::Ui, g: &GifMedia, max_w
 //                   1px downward press shift, selected = 20% overlay,
 //                   dangerous text = red-new-18 #ffa09b.
 //   separator_Z0MHyc: 1px full-height border-subtle, 4px inline margins.
-// Quick reactions are the official `100`, `laughing`, `sparkling_heart`
-// defaults, followed by the separator and the action buttons.
+// Quick reactions are the user's most-used reactions from official
+// `emoji_reaction_frecency` (falling back to the official `100`, `laughing`,
+// `sparkling_heart` defaults), followed by the separator and action buttons.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum HoverAction {
@@ -1138,20 +1172,27 @@ enum HoverAction {
     More,
 }
 
+/// Official quick-reaction fallback (`nd` in the message hover bar chunk).
+fn default_quick_reactions() -> Vec<&'static str> {
+    ["100", "laughing", "sparkling_heart"]
+        .iter()
+        .filter_map(|name| crate::assets::shortcode_to_unicode(name))
+        .collect()
+}
+
 /// Toolbar items in official order; `None` is a separator between the quick
-/// reaction row and the action buttons.
-fn hover_bar_entries(
+/// reaction row and the action buttons. `quick` is the resolved top-3 most
+/// used reaction list (see [`crate::store::Store::quick_reaction_emojis`]).
+fn hover_bar_entries_with_quick(
     can_react: bool,
     can_edit: bool,
     can_thread: bool,
     can_delete: bool,
+    quick: &[&'static str],
 ) -> Vec<Option<HoverAction>> {
     let mut items = Vec::new();
     if can_react {
-        let quick: Vec<&'static str> = ["100", "laughing", "sparkling_heart"]
-            .iter()
-            .filter_map(|name| crate::assets::shortcode_to_unicode(name))
-            .collect();
+        let quick: Vec<&'static str> = quick.iter().copied().take(3).collect();
         let had_quick = !quick.is_empty();
         for emoji in quick {
             items.push(Some(HoverAction::Quick(emoji)));
@@ -1173,6 +1214,23 @@ fn hover_bar_entries(
     }
     items.push(Some(HoverAction::More));
     items
+}
+
+/// Test/default variant using the official fallback quick reactions.
+#[cfg_attr(not(test), allow(dead_code))]
+fn hover_bar_entries(
+    can_react: bool,
+    can_edit: bool,
+    can_thread: bool,
+    can_delete: bool,
+) -> Vec<Option<HoverAction>> {
+    hover_bar_entries_with_quick(
+        can_react,
+        can_edit,
+        can_thread,
+        can_delete,
+        &default_quick_reactions(),
+    )
 }
 
 fn hover_bar_width(entries: &[Option<HoverAction>]) -> f32 {
@@ -1253,26 +1311,54 @@ fn paint_hover_bar(
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let pressed = resp.is_pointer_button_down_on();
         let active = resp.hovered() || pressed;
-        if active {
-            p.rect_filled(br, 0.0, if pressed { active_bg } else { hover_bg });
+        let target_bg = if pressed {
+            active_bg
+        } else if resp.hovered() {
+            hover_bg
+        } else {
+            Color32::TRANSPARENT
+        };
+        let btn_bg = theme::animate_color(
+            ui.ctx(),
+            resp.id.with("hover-bg"),
+            target_bg,
+            120.0,
+            theme::Easing::EaseOut,
+        );
+        if btn_bg.a() > 0 {
+            p.rect_filled(br, 0.0, btn_bg);
         }
         let is_danger = matches!(action, HoverAction::Delete);
         let fg = if is_danger {
             danger
         } else if active {
-            Color32::WHITE // interactive-text-hover / active (neutral-1)
+            theme::palette().interactive_text_hover
         } else {
             text
         };
         // `:active { padding-top: 5px; padding-bottom: 3px }` shifts content
         // down by 1px while the mouse button is held.
         let press_shift = if pressed { 1.0 } else { 0.0 };
+        // Official hover-bar buttons only animate their background; they do
+        // not scale their icons.
         let content = Rect::from_center_size(
             Pos2::new(br.center().x, br.center().y + press_shift),
             Vec2::splat(16.0),
         );
         let tip: String = match action {
-            HoverAction::Quick(emoji) => format!("React with {emoji}"),
+            HoverAction::Quick(emoji) => {
+                let name = crate::assets::emoji_for_unicode(emoji)
+                    .and_then(|e| e.names.first().cloned())
+                    .unwrap_or_else(|| emoji.to_string());
+                let reacted = m
+                    .reactions
+                    .iter()
+                    .any(|r| r.me && crate::store::reaction_key_matches(&r.emoji, emoji));
+                format!(
+                    ":{name}:\n{}",
+                    if reacted { "Remove Reaction" } else { "Add Reaction" }
+                )
+            }
             HoverAction::AddReaction => "Add Reaction".into(),
             HoverAction::Reply => "Reply".into(),
             HoverAction::Edit => "Edit Message".into(),
@@ -1427,7 +1513,7 @@ fn call_message_row(
         crate::official_icons::OfficialIcon::CallStarted
     };
     let icon_col = if missed {
-        theme::TEXT_MUTED
+        theme::TEXT_MUTED()
     } else {
         crate::views::call::CALL_GREEN
     };
@@ -1449,7 +1535,7 @@ fn call_message_row(
             Align2::LEFT_CENTER,
             prefix,
             FontId::proportional(16.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         let name_rect = crate::display_name::paint_name(
             &p,
@@ -1470,7 +1556,7 @@ fn call_message_row(
             Align2::LEFT_CENTER,
             &suffix,
             FontId::proportional(16.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         let ts = call_timestamp_label(m);
         p.text(
@@ -1478,7 +1564,7 @@ fn call_message_row(
             Align2::LEFT_CENTER,
             &ts,
             FontId::proportional(12.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         return;
     }
@@ -1513,7 +1599,7 @@ fn call_message_row(
         Align2::LEFT_CENTER,
         &rest,
         FontId::proportional(16.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 
     let mut tail_x = rest_rect.right();
@@ -1533,7 +1619,7 @@ fn call_message_row(
             Align2::LEFT_CENTER,
             dash,
             FontId::proportional(16.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         let link_x = dash_rect.right();
         let link_rect = p.text(
@@ -1541,7 +1627,7 @@ fn call_message_row(
             Align2::LEFT_CENTER,
             "Join Call",
             FontId::proportional(16.0),
-            theme::TEXT_LINK,
+            theme::TEXT_LINK(),
         );
         let link_resp = ui
             .interact(
@@ -1556,7 +1642,7 @@ fn call_message_row(
                     Pos2::new(link_rect.left(), link_rect.bottom() - 1.0),
                     Pos2::new(link_rect.right(), link_rect.bottom() - 1.0),
                 ],
-                egui::Stroke::new(1.0_f32, theme::TEXT_LINK),
+                egui::Stroke::new(1.0_f32, theme::TEXT_LINK()),
             );
         }
         if link_resp.clicked() {
@@ -1571,7 +1657,7 @@ fn call_message_row(
         Align2::LEFT_CENTER,
         &ts,
         FontId::proportional(12.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 }
 
@@ -1703,7 +1789,7 @@ fn message_row(
                             Align2::CENTER_CENTER,
                             "loading sticker…",
                             12.0,
-                            theme::TEXT_MUTED,
+                            theme::TEXT_MUTED(),
                         );
                     }
                     resp.on_hover_text(&item.name);
@@ -1715,7 +1801,7 @@ fn message_row(
                         Align2::LEFT_CENTER,
                         format!("Sticker: {}", item.name),
                         egui::FontId::proportional(13.0),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                     resp.on_hover_text("This Lottie sticker isn't bundled with Aether");
                 }
@@ -1745,7 +1831,7 @@ fn message_row(
                     ui.painter(),
                     Icon::Threads,
                     Rect::from_center_size(Pos2::new(r.left() + 15.0, r.center().y), Vec2::splat(14.0)),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                     1.6,
                 );
                 let title = format!(
@@ -1760,7 +1846,7 @@ fn message_row(
                     Align2::LEFT_CENTER,
                     &title,
                     12.5,
-                    theme::TEXT_NORMAL,
+                    theme::TEXT_NORMAL(),
                     r.width() - 36.0,
                 );
                 if resp.clicked() {
@@ -1803,7 +1889,7 @@ fn message_row(
             ui.painter(),
             Icon::Reply,
             ic,
-            if line_hover { theme::TEXT_MUTED } else { theme::TEXT_FAINT },
+            if line_hover { theme::TEXT_MUTED() } else { theme::TEXT_FAINT() },
             1.6,
         );
         let tx = base_left + content_x + 18.0;
@@ -1838,7 +1924,7 @@ fn message_row(
             Align2::LEFT_CENTER,
             &snippet,
             12.0,
-            if line_hover { theme::TEXT_MUTED } else { theme::TEXT_FAINT },
+            if line_hover { theme::TEXT_MUTED() } else { theme::TEXT_FAINT() },
             (base_left + content_x + content_w - name_rect.right() - 8.0).max(40.0),
         );
         if line_resp.clicked() {
@@ -1876,7 +1962,7 @@ fn message_row(
             &app.textures,
             &m.author,
             Some(app.store.indicator_of(m.author.id)),
-            theme::CHAT_BG,
+            theme::CHAT_BG(),
         );
         let resp = ui.interact(av, Id::new("avatar").with(m.id), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1921,7 +2007,7 @@ fn message_row(
             Align2::LEFT_CENTER,
             message_time_label(m),
             egui::FontId::proportional(12.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         if m.edited_timestamp.is_some() {
             ui.painter().text(
@@ -1929,7 +2015,7 @@ fn message_row(
                 Align2::LEFT_CENTER,
                 "(edited)",
                 egui::FontId::proportional(10.0),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
             );
         }
     }
@@ -2032,7 +2118,9 @@ fn message_row(
                 Sense::click(),
             );
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let bg = if reaction.me {
+            // Official `.reaction_UNkajC`: background-color/border-color
+            // transition .1s ease.
+            let bg_target = if reaction.me {
                 if resp.hovered() {
                     theme::rgba(0x5865f2, 64)
                 } else {
@@ -2043,29 +2131,34 @@ fn message_row(
             } else {
                 theme::c(0x2b2d31)
             };
+            let bg = theme::animate_color(
+                ui.ctx(),
+                resp.id.with("reaction-bg"),
+                bg_target,
+                100.0,
+                theme::Easing::Ease,
+            );
             theme::round_rect(ui.painter(), *pill, 8.0, bg);
-            if reaction.me {
-                ui.painter().rect_stroke(
-                    *pill,
-                    8.0,
-                    egui::Stroke::new(1.0, theme::BLURPLE),
-                    egui::StrokeKind::Inside,
-                );
+            let border_target = if reaction.me {
+                theme::BLURPLE
+            } else if resp.hovered() {
+                theme::c(0x4e5058)
             } else {
-                ui.painter().rect_stroke(
-                    *pill,
-                    8.0,
-                    egui::Stroke::new(
-                        1.0,
-                        if resp.hovered() {
-                            theme::c(0x4e5058)
-                        } else {
-                            theme::rgba(0xffffff, 10)
-                        },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
-            }
+                theme::rgba(0xffffff, 10)
+            };
+            let border = theme::animate_color(
+                ui.ctx(),
+                resp.id.with("reaction-border"),
+                border_target,
+                100.0,
+                theme::Easing::Ease,
+            );
+            ui.painter().rect_stroke(
+                *pill,
+                8.0,
+                egui::Stroke::new(1.0_f32, border),
+                egui::StrokeKind::Inside,
+            );
             let ex = pill.left() + 8.0;
             let ecy = pill.center().y;
             if reaction.emoji.id.is_some() {
@@ -2092,7 +2185,7 @@ fn message_row(
                         Align2::LEFT_CENTER,
                         &reaction.emoji.display(),
                         11.5,
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                         *emoji_w,
                     );
                 }
@@ -2119,7 +2212,7 @@ fn message_row(
                         Align2::LEFT_CENTER,
                         &display,
                         egui::FontId::proportional(16.0),
-                        theme::TEXT_NORMAL,
+                        theme::TEXT_NORMAL(),
                     );
                 }
             }
@@ -2130,9 +2223,9 @@ fn message_row(
                 &count_text,
                 egui::FontId::proportional(13.0),
                 if reaction.me {
-                    theme::TEXT_MENTION
+                    theme::TEXT_MENTION()
                 } else {
-                    theme::TEXT_MUTED
+                    theme::TEXT_MUTED()
                 },
             );
             let tip = if reaction.me {
@@ -2150,11 +2243,17 @@ fn message_row(
         if let Some(btn) = add_reaction_btn {
             let resp = ui.interact(btn, Id::new("reaction-add").with(m.id), Sense::click());
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-            let bg = if resp.hovered() {
-                theme::c(0x35373c)
-            } else {
-                theme::c(0x2b2d31)
-            };
+            let bg = theme::animate_color(
+                ui.ctx(),
+                resp.id.with("reaction-add-bg"),
+                if resp.hovered() {
+                    theme::c(0x35373c)
+                } else {
+                    theme::c(0x2b2d31)
+                },
+                100.0,
+                theme::Easing::Ease,
+            );
             theme::round_rect(ui.painter(), btn, 8.0, bg);
             ui.painter().rect_stroke(
                 btn,
@@ -2163,9 +2262,9 @@ fn message_row(
                 egui::StrokeKind::Inside,
             );
             let fg = if resp.hovered() {
-                theme::TEXT_BRIGHT
+                theme::TEXT_BRIGHT()
             } else {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             };
             draw(
                 ui.painter(),
@@ -2264,7 +2363,9 @@ fn message_row(
             && !app.store.threads.contains_key(&m.channel_id)
             && m.thread.is_none()
             && m.is_normal();
-        let entries = hover_bar_entries(m.is_normal(), can_edit, can_thread, can_delete);
+        let quick = app.store.quick_reaction_emojis();
+        let entries =
+            hover_bar_entries_with_quick(m.is_normal(), can_edit, can_thread, can_delete, &quick);
         let bar_rect = hover_bar_rect(row_rect, ui.clip_rect(), hover_bar_width(&entries));
         // Keep the bar alive while the pointer is on the bar itself: once the
         // pointer moves onto a toolbar button, the row's own `hovered()` flag
@@ -2321,7 +2422,7 @@ fn typing_row(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::LEFT_CENTER,
                 text,
                 egui::FontId::proportional(12.5),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
         }
     }
@@ -2347,12 +2448,14 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
         Pos2::new(rect.left() + 8.0, rect.top()),
         Vec2::new(width - 16.0, 56.0 + extra),
     );
-    let row_cy = box_rect.center().y;
-    theme::round_rect(ui.painter(), box_rect, 8.0, theme::COMPOSER_BG);
+    // The 56px input row sits at the bottom of the box; when the reply/edit bar
+    // is visible it occupies `extra` above it.
+    let row_cy = box_rect.top() + extra + 28.0;
+    theme::round_rect(ui.painter(), box_rect, 8.0, theme::COMPOSER_BG());
     ui.painter().rect_stroke(
         box_rect,
         8.0,
-        egui::Stroke::new(1.0_f32, theme::rgba(0xffffff, 18)),
+        egui::Stroke::new(1.0_f32, theme::palette().border_muted),
         egui::StrokeKind::Inside,
     );
 
@@ -2363,7 +2466,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             ui.painter(),
             Icon::Pencil,
             Rect::from_center_size(Pos2::new(box_rect.left() + 20.0, bar_cy), Vec2::splat(14.0)),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
             1.6,
         );
         ui.painter().text(
@@ -2371,7 +2474,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             Align2::LEFT_CENTER,
             "Editing message",
             egui::FontId::proportional(12.5),
-            theme::TEXT_NORMAL,
+            theme::TEXT_NORMAL(),
         );
         let snippet: String = app
             .store
@@ -2385,16 +2488,27 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             Align2::LEFT_CENTER,
             &snippet,
             12.0,
-            theme::TEXT_FAINT,
+            theme::TEXT_FAINT(),
             (box_rect.right() - 60.0 - (box_rect.left() + 144.0)).max(30.0),
         );
         let xr = Rect::from_center_size(Pos2::new(box_rect.right() - 22.0, bar_cy), Vec2::splat(22.0));
         let xresp = ui.interact(xr, Id::new("edit-cancel"), Sense::click());
         let xresp = xresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if xresp.hovered() {
-            theme::round_rect(ui.painter(), xr, 4.0, theme::c(0x44474e));
+        let xbg = theme::animate_color(
+            ui.ctx(),
+            xresp.id.with("hover-bg"),
+            if xresp.hovered() {
+                theme::c(0x44474e)
+            } else {
+                Color32::TRANSPARENT
+            },
+            150.0,
+            theme::Easing::EaseOut,
+        );
+        if xbg.a() > 0 {
+            theme::round_rect(ui.painter(), xr, 4.0, xbg);
         }
-        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED, 1.8);
+        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED(), 1.8);
         let xresp = xresp.on_hover_text("Cancel edit");
         if xresp.clicked() {
             app.store.editing = None;
@@ -2411,7 +2525,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             ui.painter(),
             Icon::Reply,
             Rect::from_center_size(Pos2::new(box_rect.left() + 20.0, bar_cy), Vec2::splat(14.0)),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
             1.6,
         );
         if let Some(t) = &target {
@@ -2421,7 +2535,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::LEFT_CENTER,
                 format!("Replying to {name}"),
                 egui::FontId::proportional(12.5),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
             let snippet: String = t.content.replace('\n', " ").chars().take(100).collect();
             theme::text_fit(
@@ -2430,7 +2544,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::LEFT_CENTER,
                 &snippet,
                 12.0,
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
                 (box_rect.right() - 60.0 - name_rect.right() - 8.0).max(30.0),
             );
         } else {
@@ -2439,16 +2553,27 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::LEFT_CENTER,
                 "Replying to a message",
                 egui::FontId::proportional(12.5),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
         }
         let xr = Rect::from_center_size(Pos2::new(box_rect.right() - 22.0, bar_cy), Vec2::splat(22.0));
         let xresp = ui.interact(xr, Id::new("reply-cancel"), Sense::click());
         let xresp = xresp.on_hover_cursor(egui::CursorIcon::PointingHand);
-        if xresp.hovered() {
-            theme::round_rect(ui.painter(), xr, 4.0, theme::c(0x44474e));
+        let xbg = theme::animate_color(
+            ui.ctx(),
+            xresp.id.with("hover-bg"),
+            if xresp.hovered() {
+                theme::c(0x44474e)
+            } else {
+                Color32::TRANSPARENT
+            },
+            150.0,
+            theme::Easing::EaseOut,
+        );
+        if xbg.a() > 0 {
+            theme::round_rect(ui.painter(), xr, 4.0, xbg);
         }
-        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED, 1.8);
+        draw(ui.painter(), Icon::Close, xr.shrink(5.0), theme::TEXT_MUTED(), 1.8);
         let xresp = xresp.on_hover_text("Cancel reply");
         if xresp.clicked() {
             app.store.draft_replies.remove(&channel_id);
@@ -2457,13 +2582,24 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
 
     // + attach button
     let attach = Rect::from_center_size(
-        Pos2::new(box_rect.left() + 26.0, row_cy),
+        Pos2::new(box_rect.left() + 18.0, row_cy),
         Vec2::splat(28.0),
     );
     let attach_resp = ui.interact(attach, Id::new("attach"), Sense::click());
     let attach_resp = attach_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if attach_resp.hovered() {
-        ui.painter().circle_filled(attach.center(), 13.0, theme::c(0x44474e));
+    let attach_bg = theme::animate_color(
+        ui.ctx(),
+        attach_resp.id.with("hover-bg"),
+        if attach_resp.hovered() {
+            theme::c(0x44474e)
+        } else {
+            Color32::TRANSPARENT
+        },
+        200.0,
+        theme::Easing::EaseOut,
+    );
+    if attach_bg.a() > 0 {
+        ui.painter().circle_filled(attach.center(), 13.0, attach_bg);
     }
     let attach_active = matches!(app.store.popout, Some(Popout::AttachMenu { .. }));
     draw(
@@ -2471,9 +2607,9 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
         Icon::Attach,
         attach.shrink(4.0),
         if attach_active || attach_resp.hovered() {
-            theme::TEXT_BRIGHT
+            theme::TEXT_BRIGHT()
         } else {
-            theme::TEXT_MUTED
+            theme::TEXT_MUTED()
         },
         2.0,
     );
@@ -2513,16 +2649,24 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             && matches!(app.store.popout, Some(Popout::StickerPicker { .. })))
             || (id == "gif-btn" && matches!(app.store.popout, Some(Popout::GifPicker { .. })))
             || (id == "emoji-btn" && matches!(app.store.popout, Some(Popout::EmojiPicker { .. })));
-        if resp.hovered() || active {
-            theme::round_rect(ui.painter(), r, 8.0, theme::c(0x44474e));
-        }
-        draw(
-            ui.painter(),
-            icon,
-            r.shrink(6.0),
-            if active { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
-            2.0,
+        // Official `.emojiButton_2x8-Qn` / `.stickerButton_2x8-Qn`:
+        // transition-duration .2s on the hover background.
+        let bg = theme::animate_color(
+            ui.ctx(),
+            resp.id.with("hover-bg"),
+            if resp.hovered() || active {
+                theme::c(0x44474e)
+            } else {
+                Color32::TRANSPARENT
+            },
+            200.0,
+            theme::Easing::EaseOut,
         );
+        if bg.a() > 0 {
+            theme::round_rect(ui.painter(), r, 8.0, bg);
+        }
+        let fg = if active { theme::TEXT_BRIGHT() } else { theme::TEXT_MUTED() };
+        draw(ui.painter(), icon, r.shrink(6.0), fg, 2.0);
         let resp = resp.on_hover_text(match id {
             "sticker-btn" => "Stickers",
             "gif-btn" => "GIF",
@@ -2559,8 +2703,8 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
 
     // Text edit (lower part of the box when the reply bar is visible)
     let edit_rect = Rect::from_min_max(
-        Pos2::new(box_rect.left() + 48.0, box_rect.top() + extra + 4.0),
-        Pos2::new(box_rect.right() - 118.0, box_rect.bottom() - 4.0),
+        Pos2::new(box_rect.left() + 39.0, box_rect.top() + extra + 4.0),
+        Pos2::new(box_rect.right() - 124.0, box_rect.bottom() - 4.0),
     );
     // ── @mention / #channel autocomplete state ──────────────────────────
     let draft_snapshot = app.store.drafts.get(&channel_id).cloned().unwrap_or_default();
@@ -2688,9 +2832,11 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             edit_rect,
             egui::TextEdit::multiline(&mut edit.draft)
                 .id(Id::new("composer-input"))
+                .desired_rows(1)
+                .vertical_align(egui::Align::Center)
                 .hint_text(egui::RichText::new("Editing message"))
                 .font(egui::TextStyle::Body)
-                .text_color(theme::TEXT_NORMAL)
+                .text_color(theme::TEXT_NORMAL())
                 .frame(false),
         )
     } else {
@@ -2699,6 +2845,8 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
             edit_rect,
             egui::TextEdit::multiline(draft)
                 .id(Id::new("composer-input"))
+                .desired_rows(1)
+                .vertical_align(egui::Align::Center)
                 .hint_text(egui::RichText::new(format!(
                     "Message {}",
                     app.store
@@ -2714,7 +2862,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                         .unwrap_or_default()
                 )))
                 .font(egui::TextStyle::Body)
-                .text_color(theme::TEXT_NORMAL)
+                .text_color(theme::TEXT_NORMAL())
                 .frame(false),
         )
     };
@@ -2757,7 +2905,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                             crate::autocomplete::AcKind::Channel => "TEXT CHANNELS",
                         },
                         egui::FontId::proportional(11.0),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                     let mut click: Option<usize> = None;
                     for (idx, c) in state.candidates.iter().enumerate() {
@@ -2802,7 +2950,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                                     ui.painter(),
                                     Icon::Hash,
                                     icon_rect.shrink(5.0),
-                                    theme::TEXT_MUTED,
+                                    theme::TEXT_MUTED(),
                                     2.0,
                                 );
                             }
@@ -2813,7 +2961,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                             Align2::LEFT_CENTER,
                             &c.label,
                             14.0,
-                            theme::TEXT_BRIGHT,
+                            theme::TEXT_BRIGHT(),
                             row.width() - 48.0,
                         );
                         if let Some(sub) = &c.sub {
@@ -2823,7 +2971,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                                 Align2::LEFT_CENTER,
                                 sub,
                                 11.5,
-                                theme::TEXT_MUTED,
+                                theme::TEXT_MUTED(),
                                 row.width() - 48.0,
                             );
                         }
@@ -2913,7 +3061,7 @@ fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
         Align2::LEFT_CENTER,
         "Pinned Messages",
         egui::FontId::proportional(15.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     let close = Rect::from_center_size(
         Pos2::new(panel.right() - 22.0, panel.top() + header_h / 2.0),
@@ -2924,7 +3072,7 @@ fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
     if cresp.hovered() {
         theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
     }
-    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED, 1.8);
+    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED(), 1.8);
     if cresp.clicked() {
         app.store.pins_open = false;
     }
@@ -2933,7 +3081,7 @@ fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
             Pos2::new(panel.left() + 8.0, panel.top() + header_h),
             Pos2::new(panel.right() - 8.0, panel.top() + header_h),
         ],
-        egui::Stroke::new(1.0, theme::DIVIDER),
+        egui::Stroke::new(1.0, theme::DIVIDER()),
     );
 
     let list_rect = Rect::from_min_max(
@@ -2948,7 +3096,7 @@ fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::CENTER_CENTER,
                 "Loading pinned messages…",
                 egui::FontId::proportional(12.5),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
         }
         Some(list) if list.is_empty() => {
@@ -2957,14 +3105,14 @@ fn pinned_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::CENTER_CENTER,
                 "No pinned messages",
                 egui::FontId::proportional(14.0),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
             ui.painter().text(
                 Pos2::new(list_rect.center().x, list_rect.top() + 62.0),
                 Align2::CENTER_CENTER,
                 "Any messages you pin will appear here.",
                 egui::FontId::proportional(12.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
         }
         Some(list) => {
@@ -2991,7 +3139,7 @@ fn pinned_row(app: &AetherApp, ui: &mut egui::Ui, m: &Message) {
     let galley = ui.painter().layout(
         m.content.clone(),
         egui::FontId::proportional(13.0),
-        theme::TEXT_NORMAL,
+        theme::TEXT_NORMAL(),
         text_w,
     );
     let h = 36.0 + galley.size().y + 12.0;
@@ -3020,9 +3168,9 @@ fn pinned_row(app: &AetherApp, ui: &mut egui::Ui, m: &Message) {
         Align2::RIGHT_CENTER,
         dt.format("%m/%d/%Y %H:%M").to_string(),
         egui::FontId::proportional(10.5),
-        theme::TEXT_FAINT,
+        theme::TEXT_FAINT(),
     );
-    ui.painter().galley(Pos2::new(rect.left() + 50.0, rect.top() + 36.0), galley, theme::TEXT_NORMAL);
+    ui.painter().galley(Pos2::new(rect.left() + 50.0, rect.top() + 36.0), galley, theme::TEXT_NORMAL());
 }
 // ── Threads panel / Mentions inbox ─────────────────────────────────────────
 
@@ -3053,7 +3201,7 @@ fn side_panel_frame(ui: &mut egui::Ui, panel: Rect, title: &str, close_id: &str)
         Align2::LEFT_CENTER,
         title,
         egui::FontId::proportional(15.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     let close = Rect::from_center_size(
         Pos2::new(panel.right() - 22.0, panel.top() + header_h / 2.0),
@@ -3064,13 +3212,13 @@ fn side_panel_frame(ui: &mut egui::Ui, panel: Rect, title: &str, close_id: &str)
     if cresp.hovered() {
         theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
     }
-    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED, 1.8);
+    draw(ui.painter(), Icon::Close, close.shrink(5.0), theme::TEXT_MUTED(), 1.8);
     ui.painter().line_segment(
         [
             Pos2::new(panel.left() + 8.0, panel.top() + header_h),
             Pos2::new(panel.right() - 8.0, panel.top() + header_h),
         ],
-        egui::Stroke::new(1.0, theme::DIVIDER),
+        egui::Stroke::new(1.0, theme::DIVIDER()),
     );
     cresp.clicked()
 }
@@ -3102,7 +3250,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
         new_btn,
         "+  New Thread",
         theme::c(0x4e5058),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
         4.0,
         13.5,
     ) {
@@ -3130,7 +3278,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                     Align2::LEFT_CENTER,
                     "ACTIVE THREADS",
                     egui::FontId::proportional(11.0),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 ui.add_space(20.0);
                 if active.is_empty() {
@@ -3139,7 +3287,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                         Align2::LEFT_TOP,
                         "No active threads",
                         egui::FontId::proportional(12.5),
-                        theme::TEXT_FAINT,
+                        theme::TEXT_FAINT(),
                     );
                     ui.add_space(26.0);
                 } else {
@@ -3156,7 +3304,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                     Align2::LEFT_CENTER,
                     "ARCHIVED THREADS",
                     egui::FontId::proportional(11.0),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 ui.add_space(20.0);
                 if !archived_loaded {
@@ -3165,7 +3313,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                         Align2::LEFT_TOP,
                         "Loading archived threads…",
                         egui::FontId::proportional(12.5),
-                        theme::TEXT_FAINT,
+                        theme::TEXT_FAINT(),
                     );
                     ui.add_space(24.0);
                 } else if archived.is_empty() {
@@ -3174,7 +3322,7 @@ fn threads_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                         Align2::LEFT_TOP,
                         "No archived threads",
                         egui::FontId::proportional(12.5),
-                        theme::TEXT_FAINT,
+                        theme::TEXT_FAINT(),
                     );
                     ui.add_space(24.0);
                 } else {
@@ -3210,7 +3358,7 @@ fn thread_panel_row(app: &AetherApp, ui: &mut egui::Ui, th: &aether_models::Chan
         ui.painter(),
         Icon::Threads,
         icon_r,
-        if unread { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
+        if unread { theme::TEXT_BRIGHT() } else { theme::TEXT_MUTED() },
         1.8,
     );
     let tx = rect.left() + 38.0;
@@ -3221,7 +3369,7 @@ fn thread_panel_row(app: &AetherApp, ui: &mut egui::Ui, th: &aether_models::Chan
         Align2::LEFT_CENTER,
         &th.display_name(),
         13.5,
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
         max_w,
     );
     let count = th.message_count();
@@ -3240,7 +3388,7 @@ fn thread_panel_row(app: &AetherApp, ui: &mut egui::Ui, th: &aether_models::Chan
         Align2::LEFT_CENTER,
         &sub,
         11.5,
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
         max_w,
     );
     if unread {
@@ -3283,7 +3431,7 @@ fn inbox_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                         Align2::CENTER_CENTER,
                         "No mentions yet",
                         egui::FontId::proportional(14.5),
-                        theme::TEXT_NORMAL,
+                        theme::TEXT_NORMAL(),
                     );
                     ui.add_space(22.0);
                     ui.painter().text(
@@ -3291,7 +3439,7 @@ fn inbox_panel(app: &mut AetherApp, ui: &mut egui::Ui) {
                         Align2::CENTER_CENTER,
                         "When someone @mentions you, it will show up here.",
                         egui::FontId::proportional(12.0),
-                        theme::TEXT_MUTED,
+                        theme::TEXT_MUTED(),
                     );
                     ui.add_space(24.0);
                 } else {
@@ -3333,7 +3481,7 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
     let galley = ui.painter().layout(
         snippet,
         egui::FontId::proportional(13.0),
-        theme::TEXT_NORMAL,
+        theme::TEXT_NORMAL(),
         text_w,
     );
     let h = 40.0 + galley.size().y + 10.0;
@@ -3378,7 +3526,7 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
         Align2::LEFT_CENTER,
         &head,
         12.5,
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
         (rect.right() - 10.0 - tx).max(40.0),
     );
     let dt: DateTime<Local> = m.timestamp.into();
@@ -3387,12 +3535,12 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
         Align2::RIGHT_CENTER,
         dt.format("%m/%d %H:%M").to_string(),
         egui::FontId::proportional(10.5),
-        theme::TEXT_FAINT,
+        theme::TEXT_FAINT(),
     );
     ui.painter().galley(
         Pos2::new(tx, rect.top() + 36.0),
         galley,
-        theme::TEXT_NORMAL,
+        theme::TEXT_NORMAL(),
     );
     resp.clicked()
 }
@@ -3415,6 +3563,23 @@ mod tests {
         assert_eq!(crate::views::channel_sidebar::W, 299.0);
         assert_eq!(crate::views::channel_sidebar::HEADER_H, 49.0);
         assert_eq!(crate::views::member_list::W, 268.0);
+    }
+
+    #[test]
+    fn hover_bar_uses_top_three_quick_reactions() {
+        let quick = [
+            crate::assets::shortcode_to_unicode("eyes").unwrap(),
+            crate::assets::shortcode_to_unicode("tada").unwrap(),
+            crate::assets::shortcode_to_unicode("thumbsup").unwrap(),
+            crate::assets::shortcode_to_unicode("100").unwrap(),
+        ];
+        let entries = hover_bar_entries_with_quick(true, false, false, false, &quick);
+        assert_eq!(entries[0], Some(HoverAction::Quick(quick[0])));
+        assert_eq!(entries[1], Some(HoverAction::Quick(quick[1])));
+        assert_eq!(entries[2], Some(HoverAction::Quick(quick[2])));
+        assert!(entries[3].is_none(), "separator after quick reactions");
+        assert_eq!(entries[4], Some(HoverAction::AddReaction));
+        assert_eq!(entries.len(), 7);
     }
 
     #[test]

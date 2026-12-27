@@ -129,22 +129,22 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
     let text_bright = if themed {
         Color32::from_rgba_unmultiplied(255, 255, 255, 245)
     } else {
-        theme::TEXT_BRIGHT
+        theme::TEXT_BRIGHT()
     };
     let text_muted = if themed {
         Color32::from_rgba_unmultiplied(255, 255, 255, 194)
     } else {
-        theme::TEXT_MUTED
+        theme::TEXT_MUTED()
     };
     let text_normal = if themed {
         Color32::from_rgba_unmultiplied(255, 255, 255, 230)
     } else {
-        theme::TEXT_NORMAL
+        theme::TEXT_NORMAL()
     };
     let divider_col = if themed {
         Color32::from_rgba_unmultiplied(255, 255, 255, 45)
     } else {
-        theme::DIVIDER
+        theme::DIVIDER()
     };
 
     // Left-aligned identity block below the avatar.
@@ -312,8 +312,8 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
             // Large group icon overlapping the banner: custom group icon or a
             // collage of every recipient's PFP.
             let av = Rect::from_center_size(Pos2::new(panel.center().x, y + 14.0), Vec2::splat(84.0));
-            painter.circle_filled(av.center(), 45.0, theme::CHANNEL_BG);
-            group_avatar(&painter, av, &app.textures, channel, theme::CHANNEL_BG, None);
+            painter.circle_filled(av.center(), 45.0, theme::CHANNEL_BG());
+            group_avatar(&painter, av, &app.textures, channel, theme::CHANNEL_BG(), None);
             y = av.bottom() + 12.0;
 
             // Group name (custom name, or the recipients' display names).
@@ -323,7 +323,7 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                 Align2::CENTER_TOP,
                 &display,
                 20.0,
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
                 w - 16.0,
             );
             y += 26.0;
@@ -334,18 +334,18 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                 Align2::CENTER_CENTER,
                 &sub,
                 12.5,
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
                 w - 16.0,
             );
             y += 26.0;
-            theme::hdivider(&painter, y, x0 + 10.0, x0 + w - 10.0, theme::DIVIDER);
+            theme::hdivider(&painter, y, x0 + 10.0, x0 + w - 10.0, theme::DIVIDER());
             y += 18.0;
             painter.text(
                 Pos2::new(x0 + 8.0, y),
                 Align2::LEFT_CENTER,
                 format!("MEMBERS — {count}"),
                 FontId::proportional(11.5),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
             y += 18.0;
 
@@ -359,7 +359,7 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                     theme::round_rect(&painter, row, 4.0, theme::rgba(0xffffff, 9));
                     theme::c(0x35373c)
                 } else {
-                    theme::CHANNEL_BG
+                    theme::CHANNEL_BG()
                 };
                 let av_r = Rect::from_min_size(
                     Pos2::new(row.left() + 8.0, row.center().y - 15.0),
@@ -386,7 +386,7 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                     Align2::LEFT_CENTER,
                     &name,
                     14.5,
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                     text_w,
                 );
                 let status = app.store.presence_headline(user.id);
@@ -396,7 +396,7 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                     Align2::LEFT_CENTER,
                     &status,
                     11.5,
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                     text_w,
                 );
                 if resp.clicked() {

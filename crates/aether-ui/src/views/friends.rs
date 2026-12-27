@@ -16,7 +16,7 @@ use crate::theme;
 pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
     let panel = ui.max_rect();
     let painter = ui.painter().clone();
-    painter.rect_filled(panel, 0.0, theme::CHAT_BG);
+    painter.rect_filled(panel, 0.0, theme::CHAT_BG());
 
     // ── Tab bar ──────────────────────────────────────────────────────────
     let tabs: [(FriendsTab, &str); 5] = [
@@ -50,16 +50,16 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         let resp = ui.interact(r, Id::new("friends-tab").with(label), Sense::click());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         if active {
-            theme::round_rect(&painter, r, 4.0, theme::CHANNEL_ACTIVE);
+            theme::round_rect(&painter, r, 4.0, theme::CHANNEL_ACTIVE());
         } else if resp.hovered() {
-            theme::round_rect(&painter, r, 4.0, theme::CHANNEL_HOVER);
+            theme::round_rect(&painter, r, 4.0, theme::CHANNEL_HOVER());
         }
         let color = if active {
-            theme::TEXT_BRIGHT
+            theme::TEXT_BRIGHT()
         } else if tab == FriendsTab::AddFriend {
             theme::GREEN
         } else {
-            theme::TEXT_MUTED
+            theme::TEXT_MUTED()
         };
         painter.text(
             r.center(),
@@ -97,14 +97,14 @@ fn empty_state(ui: &mut egui::Ui, title: &str, subtitle: &str) {
         Align2::CENTER_CENTER,
         title,
         egui::FontId::proportional(17.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     ui.painter().text(
         Pos2::new(rect.center().x, rect.top() + 88.0),
         Align2::CENTER_CENTER,
         subtitle,
         egui::FontId::proportional(13.5),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 }
 
@@ -177,7 +177,7 @@ fn friend_row(
         &app.textures,
         user,
         Some(app.store.indicator_of(uid)),
-        theme::CHAT_BG,
+        theme::CHAT_BG(),
     );
     let tx = rect.left() + 54.0;
     let max_w = (rect.right() - 12.0 - tx).max(60.0);
@@ -187,7 +187,7 @@ fn friend_row(
         Align2::LEFT_CENTER,
         name,
         15.0,
-        if online { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED },
+        if online { theme::TEXT_BRIGHT() } else { theme::TEXT_MUTED() },
         max_w,
     );
     let sub = app
@@ -200,7 +200,7 @@ fn friend_row(
         Align2::LEFT_CENTER,
         &sub,
         12.5,
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
         max_w,
     );
     if resp.clicked() {
@@ -312,7 +312,7 @@ fn relation_row(
             &app.textures,
             user,
             Some(app.store.indicator_of(user.id)),
-            theme::CHAT_BG,
+            theme::CHAT_BG(),
         ),
         None => {
             let _ = theme::round_rect(ui.painter(), av, 16.0, theme::c(0x5865f2));
@@ -331,7 +331,7 @@ fn relation_row(
         &name,
         rel.user.as_ref().and_then(|u| u.display_name_styles.as_ref()),
         15.0,
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
         Some(max_w),
     );
     theme::text_fit(
@@ -340,7 +340,7 @@ fn relation_row(
         Align2::LEFT_CENTER,
         subtitle,
         12.0,
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
         max_w,
     );
     let mut bx = rect.right() - 8.0;
@@ -377,10 +377,10 @@ fn add_friend(app: &mut AetherApp, ui: &mut egui::Ui) {
             .id(Id::new("add-friend-input"))
             .hint_text(
                 egui::RichText::new("You can add friends with their Discord username.")
-                    .color(theme::TEXT_FAINT),
+                    .color(theme::TEXT_FAINT()),
             )
             .font(egui::FontId::proportional(14.5))
-            .text_color(theme::TEXT_BRIGHT)
+            .text_color(theme::TEXT_BRIGHT())
             .frame(false)
             .interactive(!app.store.add_friend_busy),
     );
@@ -424,7 +424,7 @@ fn add_friend(app: &mut AetherApp, ui: &mut egui::Ui) {
             Align2::LEFT_TOP,
             &text,
             13.0,
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
             width,
         );
         theme::text_fit(
@@ -433,7 +433,7 @@ fn add_friend(app: &mut AetherApp, ui: &mut egui::Ui) {
             Align2::LEFT_TOP,
             "Discord flags accounts that send requests rapidly — Aether waits 15s between friend requests.",
             12.0,
-            theme::TEXT_FAINT,
+            theme::TEXT_FAINT(),
             width,
         );
     }

@@ -734,7 +734,7 @@ fn seg_visual(seg: &Seg, resolved: &Resolve) -> (String, SegFmt) {
     let mono = FontId::monospace(13.5);
     let normal = SegFmt {
         font: body.clone(),
-        color: theme::TEXT_NORMAL,
+        color: theme::TEXT_NORMAL(),
         background: None,
         underline: false,
         strikethrough: false,
@@ -748,11 +748,11 @@ fn seg_visual(seg: &Seg, resolved: &Resolve) -> (String, SegFmt) {
         SegStyle::Strike => (seg.text.clone(), SegFmt { strikethrough: true, ..normal }),
         SegStyle::Code => (
             seg.text.clone(),
-            SegFmt { font: mono, color: theme::TEXT_NORMAL, background: Some(theme::CODE_BG), ..normal },
+            SegFmt { font: mono, color: theme::TEXT_NORMAL(), background: Some(theme::CODE_BG()), ..normal },
         ),
         SegStyle::Link(_href) => (
             seg.text.clone(),
-            SegFmt { color: theme::TEXT_LINK, underline: true, ..normal },
+            SegFmt { color: theme::TEXT_LINK(), underline: true, ..normal },
         ),
         SegStyle::CustomEmoji { name, .. } => (format!(":{name}:"), normal),
         SegStyle::Mention => {
@@ -772,12 +772,12 @@ fn seg_visual(seg: &Seg, resolved: &Resolve) -> (String, SegFmt) {
                 .unwrap_or_else(|| seg.text.clone());
             (
                 name,
-                SegFmt { color: theme::TEXT_MENTION, background: Some(theme::mention_bg()), ..normal },
+                SegFmt { color: theme::TEXT_MENTION(), background: Some(theme::mention_bg()), ..normal },
             )
         }
         SegStyle::Timestamp | SegStyle::Everyone => (
             seg.text.clone(),
-            SegFmt { color: theme::TEXT_MENTION, background: Some(theme::mention_bg()), ..normal },
+            SegFmt { color: theme::TEXT_MENTION(), background: Some(theme::mention_bg()), ..normal },
         ),
         SegStyle::Spoiler(id) => {
             if resolved.spoilers_revealed.contains(id) {
@@ -786,8 +786,8 @@ fn seg_visual(seg: &Seg, resolved: &Resolve) -> (String, SegFmt) {
                 (
                     seg.text.clone(),
                     SegFmt {
-                        color: theme::SPOILER_HIDDEN,
-                        background: Some(theme::SPOILER_HIDDEN),
+                        color: theme::SPOILER_HIDDEN(),
+                        background: Some(theme::SPOILER_HIDDEN()),
                         ..normal
                     },
                 )
@@ -854,7 +854,7 @@ pub fn render(ui: &mut egui::Ui, blocks: &[Block], resolved: &Resolve) -> Render
                 let inner_w = width - 24.0;
                 let h = (lines.len().max(1) as f32) * line_h + 12.0;
                 let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
-                theme::round_rect(ui.painter(), rect, 4.0, theme::CODE_BG);
+                theme::round_rect(ui.painter(), rect, 4.0, theme::CODE_BG());
                 let mut job = LayoutJob::default();
                 for (i, line) in lines.iter().enumerate() {
                     let start = job.text.len();
@@ -865,7 +865,7 @@ pub fn render(ui: &mut egui::Ui, blocks: &[Block], resolved: &Resolve) -> Render
                         byte_range: start..end,
                         format: TextFormat {
                             font_id: FontId::monospace(13.0),
-                            color: theme::TEXT_NORMAL,
+                            color: theme::TEXT_NORMAL(),
                             ..Default::default()
                         },
                     });
@@ -879,7 +879,7 @@ pub fn render(ui: &mut egui::Ui, blocks: &[Block], resolved: &Resolve) -> Render
                 };
                 let galley = ui.painter().layout_job(job);
                 ui.painter()
-                    .galley(Pos2::new(rect.left() + 8.0, rect.top() + 6.0), galley, theme::TEXT_NORMAL);
+                    .galley(Pos2::new(rect.left() + 8.0, rect.top() + 6.0), galley, theme::TEXT_NORMAL());
             }
             Block::Heading { level, segs } => {
                 let size = match level {
@@ -896,7 +896,7 @@ pub fn render(ui: &mut egui::Ui, blocks: &[Block], resolved: &Resolve) -> Render
                 let built = build_job_full(&styled, resolved, width, size);
                 let galley = ui.painter().layout_job(built.job);
                 let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-                ui.painter().galley(rect.min, galley.clone(), theme::TEXT_BRIGHT);
+                ui.painter().galley(rect.min, galley.clone(), theme::TEXT_BRIGHT());
                 if let Some(textures) = resolved.textures {
                     paint_inline_emoji(ui, &galley, rect.min, &built.emojis, textures, size);
                 }
@@ -914,7 +914,7 @@ pub fn render(ui: &mut egui::Ui, blocks: &[Block], resolved: &Resolve) -> Render
                             Align2::RIGHT_CENTER,
                             bullet,
                             FontId::proportional(theme::FONT_MESSAGE),
-                            theme::TEXT_NORMAL,
+                            theme::TEXT_NORMAL(),
                         );
                         render_segs(ui, item, resolved, width - 26.0, &mut out);
                     });
@@ -1094,7 +1094,7 @@ fn render_segs(
     let galley = ui.painter().layout_job(job);
     let size = galley.size();
     let (rect, _resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
-    ui.painter().galley(rect.min, galley.clone(), theme::TEXT_NORMAL);
+    ui.painter().galley(rect.min, galley.clone(), theme::TEXT_NORMAL());
     if let Some(textures) = resolved.textures {
         paint_inline_emoji(
             ui,

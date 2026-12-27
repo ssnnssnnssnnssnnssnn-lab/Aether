@@ -50,7 +50,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 "Delete Message",
                 FontId::proportional(20.0),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             let close = Rect::from_center_size(
                 Pos2::new(card.right() - 28.0, card.top() + 30.0),
@@ -65,7 +65,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 ui.painter(),
                 Icon::Close,
                 close.shrink(7.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
                 1.8,
             );
             if cresp.clicked() {
@@ -87,7 +87,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 &body,
                 14.0,
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
                 w - 48.0,
             );
 
@@ -118,7 +118,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 &pending.preview,
                 13.5,
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
                 preview.width() - 28.0,
             );
 
@@ -137,7 +137,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 cancel_btn,
                 "Cancel",
                 theme::c(0x4e5058),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
                 4.0,
                 14.0,
             ) {

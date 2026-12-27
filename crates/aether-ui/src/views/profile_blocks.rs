@@ -66,7 +66,7 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
         match b {
             Block::Gap(_) => {}
             Block::Divider => {
-                theme::hdivider(ui.painter(), y + 5.0, x + 2.0, x + w - 2.0, theme::DIVIDER);
+                theme::hdivider(ui.painter(), y + 5.0, x + 2.0, x + w - 2.0, theme::DIVIDER());
             }
             Block::Label(text) => {
                 ui.painter().text(
@@ -74,7 +74,7 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
                     Align2::LEFT_TOP,
                     text,
                     FontId::proportional(10.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
             }
             Block::Line { text, size, color } => {
@@ -90,7 +90,7 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
             }
             Block::Text { galley } => {
                 ui.painter()
-                    .galley(Pos2::new(x + 2.0, y), galley.clone(), theme::TEXT_NORMAL);
+                    .galley(Pos2::new(x + 2.0, y), galley.clone(), theme::TEXT_NORMAL());
             }
             Block::Activity(activity) => {
                 let painter = ui.painter().clone();
@@ -134,9 +134,9 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
                     };
                     let icon_space = if clickable { 18.0 } else { 0.0 };
                     let fg = if hovered {
-                        theme::TEXT_BRIGHT
+                        theme::TEXT_BRIGHT()
                     } else {
-                        theme::TEXT_NORMAL
+                        theme::TEXT_NORMAL()
                     };
                     theme::text_fit(
                         painter,
@@ -160,7 +160,7 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
                                 Pos2::new(row.left() + 10.0 + tw + 12.0, row.center().y),
                                 Vec2::splat(13.0),
                             ),
-                            theme::TEXT_MUTED,
+                            theme::TEXT_MUTED(),
                             1.7,
                         );
                     }
@@ -173,9 +173,9 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
                                 Vec2::splat(12.0),
                             ),
                             if hovered {
-                                theme::TEXT_BRIGHT
+                                theme::TEXT_BRIGHT()
                             } else {
-                                theme::TEXT_MUTED
+                                theme::TEXT_MUTED()
                             },
                             1.5,
                         );
@@ -213,7 +213,7 @@ pub fn draw(app: &AetherApp, ui: &mut egui::Ui, x: f32, y0: f32, w: f32, blocks:
                         Align2::LEFT_CENTER,
                         name,
                         FontId::proportional(11.0),
-                        theme::TEXT_NORMAL,
+                        theme::TEXT_NORMAL(),
                     );
                     cx += width + 6.0;
                 }
@@ -324,7 +324,7 @@ fn draw_activity(app: &AetherApp, painter: &Painter, x: f32, y: f32, w: f32, act
                 Align2::CENTER_CENTER,
                 initial,
                 FontId::proportional(24.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
         }
     }
@@ -353,15 +353,15 @@ fn draw_activity(app: &AetherApp, painter: &Painter, x: f32, y: f32, w: f32, act
     let (title, details, state, time) = act.card_lines(now_ms);
     let tx = x + img_size + 12.0;
     let tw = (w - img_size - 12.0).max(40.0);
-    let mut lines: Vec<(String, f32, Color32)> = vec![(title, 14.0, theme::TEXT_BRIGHT)];
+    let mut lines: Vec<(String, f32, Color32)> = vec![(title, 14.0, theme::TEXT_BRIGHT())];
     if let Some(d) = details {
-        lines.push((d, 12.5, theme::TEXT_NORMAL));
+        lines.push((d, 12.5, theme::TEXT_NORMAL()));
     }
     if let Some(s) = state {
-        lines.push((s, 12.0, theme::TEXT_MUTED));
+        lines.push((s, 12.0, theme::TEXT_MUTED()));
     }
     if let Some(t) = time {
-        lines.push((t, 11.5, theme::TEXT_FAINT));
+        lines.push((t, 11.5, theme::TEXT_FAINT()));
     }
     let mut ly = y + 2.0;
     for (text, size, color) in lines {

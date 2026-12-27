@@ -63,6 +63,37 @@ pub async fn run(cmd: flume::Receiver<Command>, ev: flume::Sender<UiEvent>) {
                         tokio::spawn(async move {
                             gateway::run(token, ev2, cancel_rx, gw_rx).await;
                         });
+                        // Fetch the account's most-used reaction emojis in
+                        // parallel with the gateway (official
+                        // FrecencyUserSettings.emoji_reaction_frecency).
+                        let rest_frecency = rest.clone();
+                        let ev_frecency = ev.clone();
+                        tokio::spawn(async move {
+                            match rest_frecency.reaction_frecency().await {
+                                Ok(items) if !items.is_empty() => {
+                                    let _ = ev_frecency
+                                        .send(UiEvent::ReactionFrecencyLoaded(items));
+                                }
+                                Ok(_) => {}
+                                Err(e) => {
+                                    tracing::warn!("reaction frecency fetch failed: {e}");
+                                }
+                            }
+                        });
+                        // Fetch the account's personal guild/folder order in
+                        // parallel with the gateway (official SortedGuildStore
+                        // reads PreloadedUserSettings.guild_folders).
+                        let rest_order = rest.clone();
+                        let ev_order = ev.clone();
+                        tokio::spawn(async move {
+                            match rest_order.guild_order().await {
+                                Ok(order) if !order.is_empty() => {
+                                    let _ = ev_order.send(UiEvent::GuildOrderLoaded(order));
+                                }
+                                Ok(_) => {}
+                                Err(e) => tracing::warn!("guild order fetch failed: {e}"),
+                            }
+                        });
                     }
                 }
             }

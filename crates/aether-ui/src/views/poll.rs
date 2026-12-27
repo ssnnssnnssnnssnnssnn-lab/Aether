@@ -15,17 +15,35 @@ use crate::icons::{draw, Icon};
 use crate::theme;
 
 // ── Palette (theme-darker poll tokens from 952007.c35e970d024cff5f.css) ────
-const POLL_CARD_BG: Color32 = theme::c(0x2b2d31);
-const POLL_ANSWER_BG: Color32 = theme::c(0x34363b);
-const POLL_TEXT: Color32 = theme::c(0xf2f3f5);
-const POLL_MUTED: Color32 = theme::c(0xa9abb4);
+#[allow(non_snake_case)]
+fn POLL_CARD_BG() -> Color32 {
+    theme::palette().background_base_lower
+}
+#[allow(non_snake_case)]
+fn POLL_ANSWER_BG() -> Color32 {
+    theme::palette().background_base_low
+}
+#[allow(non_snake_case)]
+fn POLL_TEXT() -> Color32 {
+    theme::palette().text_strong
+}
+#[allow(non_snake_case)]
+fn POLL_MUTED() -> Color32 {
+    theme::palette().text_muted
+}
 const POLL_BORDER: Color32 = Color32::from_rgba_premultiplied(14, 14, 14, 14);
-const POLL_BRAND_FG: Color32 = theme::c(0xa6aeff);
-const POLL_INPUT_BG: Color32 = theme::c(0x1e1f22);
+#[allow(non_snake_case)]
+fn POLL_BRAND_FG() -> Color32 {
+    theme::palette().text_brand
+}
+#[allow(non_snake_case)]
+fn POLL_INPUT_BG() -> Color32 {
+    theme::palette().background_base_lowest
+}
 const POLL_VOTED_FILL: Color32 = Color32::from_rgba_premultiplied(18, 20, 48, 51); // brand-500 @ 20%
 const POLL_RESULTS_FILL: Color32 = Color32::from_rgba_premultiplied(24, 24, 26, 41); // opacity-16
 const POLL_VICTOR_FILL: Color32 = Color32::from_rgba_premultiplied(7, 33, 18, 51); // green-360 @ 20%
-const POLL_VICTOR_BORDER: Color32 = theme::c(0x23a55a);
+const POLL_VICTOR_BORDER: Color32 = theme::raw(0x23a55a);
 
 const DURATIONS: [(u32, &str); 7] = [
     (1, "1 hour"),
@@ -138,11 +156,11 @@ fn draw_media(p: &egui::Painter, rect: Rect, media: &MediaDraw) {
                 Align2::CENTER_CENTER,
                 glyph,
                 FontId::proportional(rect.height().min(22.0)),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
         }
         MediaDraw::Placeholder => {
-            theme::round_rect(p, rect, 4.0, POLL_INPUT_BG);
+            theme::round_rect(p, rect, 4.0, POLL_INPUT_BG());
         }
         MediaDraw::None => {}
     }
@@ -291,7 +309,7 @@ pub fn show_message(
     let question = painter.layout(
         poll.question_text().to_string(),
         FontId::proportional(16.0),
-        POLL_TEXT,
+        POLL_TEXT(),
         inner_w,
     );
     let prompt_text = if !expired {
@@ -307,7 +325,7 @@ pub fn show_message(
         painter.layout(
             t.to_string(),
             FontId::proportional(14.0),
-            POLL_MUTED,
+            POLL_MUTED(),
             inner_w,
         )
     });
@@ -380,7 +398,7 @@ pub fn show_message(
         let label = painter.layout(
             label_text,
             FontId::proportional(14.0),
-            POLL_TEXT,
+            POLL_TEXT(),
             label_w,
         );
         let row_h = (label.size().y + 16.0).max(50.0);
@@ -493,7 +511,7 @@ pub fn show_message(
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, total_h), Sense::hover());
 
     // Card background + subtle border.
-    theme::round_rect(&painter, rect, 8.0, POLL_CARD_BG);
+    theme::round_rect(&painter, rect, 8.0, POLL_CARD_BG());
     painter.rect_stroke(
         rect,
         8.0,
@@ -504,10 +522,10 @@ pub fn show_message(
     let mut y = rect.top() + pad;
     let x = rect.left() + pad;
     let question_h = question.size().y;
-    painter.galley(Pos2::new(x, y), question, POLL_TEXT);
+    painter.galley(Pos2::new(x, y), question, POLL_TEXT());
     y += question_h + prompt_gap;
     if let Some(prompt) = prompt {
-        painter.galley(Pos2::new(x, y), prompt, POLL_MUTED);
+        painter.galley(Pos2::new(x, y), prompt, POLL_MUTED());
         y += prompt_h;
     }
     y += 8.0;
@@ -518,11 +536,9 @@ pub fn show_message(
         let row = Rect::from_min_size(Pos2::new(x, y), Vec2::new(inner_w, l.height));
         y += l.height + 8.0;
         let selected = state.selected.contains(&l.answer_id);
-        let resp = ui.interact(
-            row,
-            Id::new("poll-answer").with(m.id).with(l.answer_id),
-            Sense::click(),
-        );
+        let answer_interact_id = Id::new("poll-answer").with(m.id).with(l.answer_id);
+        let resp = ui.interact(row, answer_interact_id, Sense::click());
+        let outline_anim_id = answer_interact_id.with("outline");
         let hovered = resp.hovered();
         if selectable {
             let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -531,7 +547,7 @@ pub fn show_message(
             }
         }
         // Answer background (mod-muted over the card).
-        theme::round_rect(&painter, row, 8.0, POLL_ANSWER_BG);
+        theme::round_rect(&painter, row, 8.0, POLL_ANSWER_BG());
 
         // Percentage bar behind the content (z-order: fill first, then text).
         if show_results && total_votes > 0 && l.stats.votes > 0 {
@@ -565,17 +581,25 @@ pub fn show_message(
 
         // Outline priority: expired winner (green) > voted/selected brand >
         // hovered selectable strong border.
-        let mut outline: Option<Color32> = None;
-        if expired && l.is_victor {
-            outline = Some(POLL_VICTOR_BORDER);
+        let outline_target: Option<Color32> = if expired && l.is_victor {
+            Some(POLL_VICTOR_BORDER)
         } else if !expired && l.did_vote {
-            outline = Some(POLL_BRAND_FG);
+            Some(POLL_BRAND_FG())
         } else if selectable && selected {
-            outline = Some(POLL_BRAND_FG);
+            Some(POLL_BRAND_FG())
         } else if selectable && hovered {
-            outline = Some(theme::rgba(0xffffff, 92));
-        }
-        if let Some(c) = outline {
+            Some(theme::rgba(0xffffff, 92))
+        } else {
+            None
+        };
+        let c = theme::animate_color(
+            ui.ctx(),
+            outline_anim_id,
+            outline_target.unwrap_or(Color32::TRANSPARENT),
+            100.0,
+            theme::Easing::Ease,
+        );
+        if c.a() > 0 {
             painter.rect_stroke(
                 row,
                 8.0,
@@ -599,7 +623,7 @@ pub fn show_message(
 
         // Label (vertically centred).
         let label_pos = Pos2::new(cx, cy - l.label.size().y / 2.0);
-        painter.galley(label_pos, l.label.clone(), POLL_TEXT);
+        painter.galley(label_pos, l.label.clone(), POLL_TEXT());
 
         // Right side: votes + percentage + selection/check control.
         let mut right = row.right() - 16.0;
@@ -622,7 +646,7 @@ pub fn show_message(
                 Align2::RIGHT_CENTER,
                 format!("{}%", l.percentage),
                 FontId::proportional(16.0),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
             right = pct_rect.left() - 8.0;
             painter.text(
@@ -630,7 +654,7 @@ pub fn show_message(
                 Align2::RIGHT_CENTER,
                 &l.votes_label,
                 FontId::proportional(12.0),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
         }
         if let Some(cr) = control_rect {
@@ -713,7 +737,7 @@ pub fn show_message(
             Align2::LEFT_CENTER,
             &footer_text,
             FontId::proportional(14.0),
-            POLL_MUTED,
+            POLL_MUTED(),
         );
         let _ = left_rect;
 
@@ -734,7 +758,7 @@ pub fn show_message(
             } else {
                 resp
             };
-            let bg = if primary_is_primary {
+            let bg_target = if primary_is_primary {
                 if !primary_enabled {
                     theme::c(0x4e5058)
                 } else if resp.hovered() {
@@ -747,6 +771,13 @@ pub fn show_message(
             } else {
                 theme::c(0x4e5058)
             };
+            let bg = theme::animate_color(
+                ui.ctx(),
+                resp.id.with("primary-bg"),
+                bg_target,
+                150.0,
+                theme::Easing::EaseOut,
+            );
             let fg = if primary_is_primary && !primary_enabled {
                 theme::c(0xb5bac1)
             } else {
@@ -784,16 +815,23 @@ pub fn show_message(
                     Sense::click(),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let link_color = theme::animate_color(
+                ui.ctx(),
+                resp.id.with("label"),
+                if resp.hovered() {
+                    POLL_TEXT()
+                } else {
+                    POLL_MUTED()
+                },
+                150.0,
+                theme::Easing::EaseOut,
+            );
             painter.text(
                 Pos2::new(right_edge, cy),
                 Align2::RIGHT_CENTER,
                 link_label,
                 FontId::proportional(14.0),
-                if resp.hovered() {
-                    POLL_TEXT
-                } else {
-                    POLL_MUTED
-                },
+                link_color,
             );
             if resp.clicked() {
                 action = Some(PollAction::ToggleShowResults);
@@ -1272,7 +1310,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Create a Poll",
                 FontId::proportional(20.0),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
             let close_rect = Rect::from_center_size(
                 Pos2::new(card.right() - 26.0, y + 12.0),
@@ -1288,7 +1326,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 &p,
                 Icon::Close,
                 close_rect.shrink(6.0),
-                POLL_MUTED,
+                POLL_MUTED(),
                 1.8,
             );
             if close_resp.clicked() && !comp.submitting {
@@ -1317,11 +1355,11 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Question",
                 FontId::proportional(12.0),
-                POLL_MUTED,
+                POLL_MUTED(),
             );
             y += 18.0 + 6.0;
             let q_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(inner_w, 48.0));
-            theme::round_rect(&p, q_rect, 4.0, POLL_INPUT_BG);
+            theme::round_rect(&p, q_rect, 4.0, POLL_INPUT_BG());
             if comp.question_error.is_some() {
                 p.rect_stroke(
                     q_rect,
@@ -1337,10 +1375,10 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                     .id(Id::new("poll-question-input"))
                     .hint_text(
                         egui::RichText::new("What question do you want to ask?")
-                            .color(theme::TEXT_FAINT),
+                            .color(theme::TEXT_FAINT()),
                     )
                     .font(FontId::proportional(14.0))
-                    .text_color(POLL_TEXT)
+                    .text_color(POLL_TEXT())
                     .frame(false)
                     .char_limit(300)
                     .interactive(!comp.submitting),
@@ -1354,7 +1392,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::RIGHT_CENTER,
                 format!("{}/300", comp.question.chars().count()),
                 FontId::proportional(11.0),
-                POLL_MUTED,
+                POLL_MUTED(),
             );
             y += 48.0 + 18.0;
             if let Some(err) = &comp.question_error {
@@ -1375,7 +1413,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Answers",
                 FontId::proportional(12.0),
-                POLL_MUTED,
+                POLL_MUTED(),
             );
             y += 20.0;
             let mut remove_answer: Option<usize> = None;
@@ -1384,7 +1422,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                     y += 8.0;
                 }
                 let row_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(inner_w, 44.0));
-                theme::round_rect(&p, row_rect, 4.0, POLL_INPUT_BG);
+                theme::round_rect(&p, row_rect, 4.0, POLL_INPUT_BG());
                 if comp.answers[i].error.is_some() {
                     p.rect_stroke(
                         row_rect,
@@ -1422,7 +1460,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                             Align2::CENTER_CENTER,
                             &unicode,
                             FontId::proportional(18.0),
-                            POLL_TEXT,
+                            POLL_TEXT(),
                         );
                     }
                     // Small x popup target via hover: right-click clears emoji.
@@ -1435,9 +1473,9 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                         Icon::Emoji,
                         emoji_btn.shrink(6.0),
                         if eresp.hovered() {
-                            POLL_TEXT
+                            POLL_TEXT()
                         } else {
-                            POLL_MUTED
+                            POLL_MUTED()
                         },
                         1.6,
                     );
@@ -1456,9 +1494,9 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                     edit_rect,
                     egui::TextEdit::singleline(&mut comp.answers[i].text)
                         .id(Id::new("poll-answer-input").with(i))
-                        .hint_text(egui::RichText::new("Type your answer").color(theme::TEXT_FAINT))
+                        .hint_text(egui::RichText::new("Type your answer").color(theme::TEXT_FAINT()))
                         .font(FontId::proportional(14.0))
-                        .text_color(POLL_TEXT)
+                        .text_color(POLL_TEXT())
                         .frame(false)
                         .char_limit(55)
                         .margin(Vec2::new(0.0, 10.0))
@@ -1487,7 +1525,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                         &p,
                         Icon::Trash,
                         trash.shrink(5.0),
-                        if tr.hovered() { POLL_TEXT } else { POLL_MUTED },
+                        if tr.hovered() { POLL_TEXT() } else { POLL_MUTED() },
                         1.6,
                     );
                     if tr.clicked() {
@@ -1573,11 +1611,11 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Duration",
                 FontId::proportional(12.0),
-                POLL_MUTED,
+                POLL_MUTED(),
             );
             y += 18.0 + 6.0;
             let dur_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(inner_w, 40.0));
-            theme::round_rect(&p, dur_rect, 4.0, POLL_INPUT_BG);
+            theme::round_rect(&p, dur_rect, 4.0, POLL_INPUT_BG());
             let dur_resp = ui
                 .interact(dur_rect, Id::new("poll-duration"), Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1599,7 +1637,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 dur_label,
                 FontId::proportional(14.0),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
             draw(
                 &p,
@@ -1612,7 +1650,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                     Pos2::new(dur_rect.right() - 18.0, dur_rect.center().y),
                     Vec2::splat(14.0),
                 ),
-                POLL_MUTED,
+                POLL_MUTED(),
                 1.8,
             );
             if dur_resp.clicked() && !comp.submitting {
@@ -1646,7 +1684,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 p.rect_stroke(
                     cb,
                     4.0,
-                    Stroke::new(2.0_f32, if cbr.hovered() { POLL_TEXT } else { theme::c(0xb5bac1) }),
+                    Stroke::new(2.0_f32, if cbr.hovered() { POLL_TEXT() } else { theme::c(0xb5bac1) }),
                     StrokeKind::Inside,
                 );
             }
@@ -1655,7 +1693,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Allow Multiple Answers",
                 FontId::proportional(14.0),
-                POLL_TEXT,
+                POLL_TEXT(),
             );
             if cbr.clicked() && !comp.submitting {
                 comp.allow_multiselect = !comp.allow_multiselect;
@@ -1768,7 +1806,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                         Align2::LEFT_CENTER,
                         *label,
                         FontId::proportional(14.0),
-                        POLL_TEXT,
+                        POLL_TEXT(),
                     );
                     if comp.duration == *val {
                         ui.painter().circle_filled(
@@ -1839,16 +1877,16 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                         Pos2::new(panel.left() + 10.0, panel.top() + 10.0),
                         Vec2::new(panel_w - 20.0, 32.0),
                     );
-                    theme::round_rect(ui.painter(), search, 4.0, POLL_INPUT_BG);
+                    theme::round_rect(ui.painter(), search, 4.0, POLL_INPUT_BG());
                     ui.put(
                         search.shrink2(Vec2::new(10.0, 4.0)),
                         egui::TextEdit::singleline(&mut comp.emoji_query)
                             .id(Id::new("poll-emoji-search"))
                             .hint_text(
-                                egui::RichText::new("Search emoji").color(theme::TEXT_FAINT),
+                                egui::RichText::new("Search emoji").color(theme::TEXT_FAINT()),
                             )
                             .font(FontId::proportional(13.0))
-                            .text_color(POLL_TEXT)
+                            .text_color(POLL_TEXT())
                             .frame(false),
                     );
                     let cats = crate::assets::emoji_categories();
@@ -1898,7 +1936,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                                 ui.painter(),
                                 icon_name,
                                 Rect::from_center_size(tab.center(), Vec2::splat(16.0)),
-                                if active { POLL_TEXT } else { theme::c(0x9b9fa8) },
+                                if active { POLL_TEXT() } else { theme::c(0x9b9fa8) },
                             );
                             if tr.clicked() {
                                 comp.emoji_tab = i;
@@ -1944,7 +1982,7 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                                 Align2::CENTER_CENTER,
                                 &e.unicode,
                                 FontId::proportional(18.0),
-                                POLL_TEXT,
+                                POLL_TEXT(),
                             );
                         }
                         if cr.clicked() {
@@ -2041,14 +2079,14 @@ pub fn show_composer(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_CENTER,
                     "Are you sure?",
                     FontId::proportional(20.0),
-                    POLL_TEXT,
+                    POLL_TEXT(),
                 );
                 ui.painter().text(
                     Pos2::new(card.left() + 24.0, card.top() + 66.0),
                     Align2::LEFT_TOP,
                     "Are you sure you want to exit? Any changes made will be lost if you exit now.",
                     FontId::proportional(14.0),
-                    POLL_MUTED,
+                    POLL_MUTED(),
                 );
                 let exit_btn = Rect::from_min_size(
                     Pos2::new(card.right() - 24.0 - 104.0, card.bottom() - 24.0 - 36.0),

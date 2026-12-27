@@ -93,7 +93,7 @@ fn status_menu_draw(
         } else {
             panel_bg
         };
-        let fg = if hovered { Color32::WHITE } else { default_fg };
+        let fg = if hovered { theme::palette().interactive_text_hover } else { default_fg };
         let icon = StatusIcon::from_status(*status);
         let status_cy = if sub.is_some() {
             row.top() + 6.0 + 10.0
@@ -205,7 +205,7 @@ fn attach_menu(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                         Pos2::new(row.left() + 18.0, row.center().y),
                         Vec2::splat(18.0),
                     ),
-                    if resp.hovered() { Color32::WHITE } else { default_fg },
+                    if resp.hovered() { theme::palette().interactive_text_hover } else { default_fg },
                     1.6,
                 );
                 ui.painter().text(
@@ -213,7 +213,7 @@ fn attach_menu(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                     Align2::LEFT_CENTER,
                     *label,
                     FontId::proportional(14.0),
-                    if resp.hovered() { Color32::WHITE } else { default_fg },
+                    if resp.hovered() { theme::palette().interactive_text_hover } else { default_fg },
                 );
                 if resp.clicked() {
                     if *label == "Create Poll" {
@@ -602,22 +602,22 @@ fn profile(app: &mut AetherApp, ctx: &egui::Context, user_id: u64, at: Pos2) {
             let text_bright = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 245)
             } else {
-                theme::TEXT_BRIGHT
+                theme::TEXT_BRIGHT()
             };
             let text_muted = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 194)
             } else {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             };
             let text_normal = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 230)
             } else {
-                theme::TEXT_NORMAL
+                theme::TEXT_NORMAL()
             };
             let divider_col = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 45)
             } else {
-                theme::DIVIDER
+                theme::DIVIDER()
             };
 
             // banner: fetched banner image, else the user's accent color
@@ -849,22 +849,22 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
             let text_bright = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 245)
             } else {
-                theme::TEXT_BRIGHT
+                theme::TEXT_BRIGHT()
             };
             let text_muted = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 194)
             } else {
-                theme::TEXT_MUTED
+                theme::TEXT_MUTED()
             };
             let text_normal = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 230)
             } else {
-                theme::TEXT_NORMAL
+                theme::TEXT_NORMAL()
             };
             let divider_col = if themed {
                 Color32::from_rgba_unmultiplied(255, 255, 255, 45)
             } else {
-                theme::DIVIDER
+                theme::DIVIDER()
             };
 
             // Banner: fetched banner image, else accent colour.
@@ -984,7 +984,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
             if edit_resp.hovered() {
                 theme::round_rect(&painter, row1, 8.0, hover_row);
             }
-            let fg1 = if edit_resp.hovered() { Color32::WHITE } else { menu_text };
+            let fg1 = if edit_resp.hovered() { theme::palette().interactive_text_hover } else { menu_text };
             draw(
                 &painter,
                 Icon::Pencil,
@@ -1021,7 +1021,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
             if status_active {
                 theme::round_rect(&painter, row2, 8.0, hover_row);
             }
-            let fg2 = if status_active { Color32::WHITE } else { menu_text };
+            let fg2 = if status_active { theme::palette().interactive_text_hover } else { menu_text };
             let row_bg = if status_active { hover_row } else { bg };
             let s_icon = crate::textures::StatusIcon::from_status(app.store.my_status);
             crate::textures::status_glyph(
@@ -1130,7 +1130,7 @@ fn audio_menu(app: &mut AetherApp, ctx: &egui::Context, input: bool, anchor: Pos
             if dev_resp.hovered() {
                 theme::round_rect(&painter, dev_row, 6.0, hover_bg);
             }
-            let fg = if dev_resp.hovered() { Color32::WHITE } else { default_fg };
+            let fg = if dev_resp.hovered() { theme::palette().interactive_text_hover } else { default_fg };
             draw(
                 &painter,
                 if input { Icon::Mic } else { Icon::Headphones },
@@ -1179,7 +1179,7 @@ fn audio_menu(app: &mut AetherApp, ctx: &egui::Context, input: bool, anchor: Pos
             if set_resp.hovered() {
                 theme::round_rect(&painter, set_row, 8.0, hover_bg);
             }
-            let fg2 = if set_resp.hovered() { Color32::WHITE } else { default_fg };
+            let fg2 = if set_resp.hovered() { theme::palette().interactive_text_hover } else { default_fg };
             draw(
                 &painter,
                 Icon::Gear,
@@ -1221,7 +1221,7 @@ fn section_label(ui: &mut egui::Ui, text: &str) {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(12.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 }
 
@@ -1320,7 +1320,7 @@ fn emoji_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2, react_to: Op
                 edit,
                 egui::TextEdit::singleline(&mut app.store.emoji_query)
                     .hint_text(
-                        egui::RichText::new("Find the perfect emoji").color(theme::TEXT_FAINT),
+                        egui::RichText::new("Find the perfect emoji").color(theme::TEXT_FAINT()),
                     )
                     .frame(false)
                     .font(FontId::proportional(14.0))
@@ -1463,14 +1463,14 @@ fn sticker_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                 Align2::LEFT_CENTER,
                 "Stickers",
                 FontId::proportional(16.0),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             ui.painter().text(
                 Pos2::new(panel.right() - 16.0, panel.top() + 22.0),
                 Align2::RIGHT_CENTER,
                 &packs[app.store.sticker_pack].name,
                 FontId::proportional(12.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
 
             // Pack tabs (first sticker of each pack as its icon).
@@ -1631,7 +1631,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                     Pos2::new(search.left() + 18.0, search.center().y),
                     Vec2::splat(15.0),
                 ),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
                 1.6,
             );
             let edit = Rect::from_min_max(
@@ -1642,7 +1642,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                 edit,
                 egui::TextEdit::singleline(&mut app.store.gif_query)
                     .id(Id::new("gif-search-input"))
-                    .hint_text(egui::RichText::new("Search GIFs").color(theme::TEXT_FAINT))
+                    .hint_text(egui::RichText::new("Search GIFs").color(theme::TEXT_FAINT()))
                     .frame(false)
                     .font(FontId::proportional(14.0))
                     .margin(Vec2::new(0.0, 7.0)),
@@ -1663,7 +1663,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                     ui.painter(),
                     Icon::Close,
                     clear_r.shrink(6.0),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                     1.8,
                 );
                 if cresp.clicked() {
@@ -1719,7 +1719,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                                 Align2::CENTER_CENTER,
                                 "Couldn't load GIFs",
                                 FontId::proportional(15.0),
-                                theme::TEXT_BRIGHT,
+                                theme::TEXT_BRIGHT(),
                             );
                             let detail: String = err.lines().next().unwrap_or("").chars().take(72).collect();
                             ui.painter().text(
@@ -1727,13 +1727,13 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                                 Align2::CENTER_CENTER,
                                 detail,
                                 FontId::proportional(12.0),
-                                theme::TEXT_MUTED,
+                                theme::TEXT_MUTED(),
                             );
                             let btn = Rect::from_center_size(
                                 Pos2::new(r.center().x, r.top() + 186.0),
                                 Vec2::new(92.0, 32.0),
                             );
-                            if theme::button(ui, btn, "Try Again", theme::c(0x4e5058), theme::TEXT_BRIGHT, 6.0, 13.5) {
+                            if theme::button(ui, btn, "Try Again", theme::c(0x4e5058), theme::TEXT_BRIGHT(), 6.0, 13.5) {
                                 retry = true;
                             }
                         } else if loading || (searching && app.store.gif_results_query != query && items.is_empty()) {
@@ -1743,7 +1743,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                                 Align2::CENTER_CENTER,
                                 "Loading GIFs…",
                                 FontId::proportional(14.0),
-                                theme::TEXT_MUTED,
+                                theme::TEXT_MUTED(),
                             );
                         } else if items.is_empty() {
                             let (r, _) = ui.allocate_exact_size(Vec2::new(inner_w, 300.0), Sense::hover());
@@ -1752,7 +1752,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                                 Align2::CENTER_CENTER,
                                 if searching { "No GIFs found" } else { "No trending GIFs right now" },
                                 FontId::proportional(14.0),
-                                theme::TEXT_MUTED,
+                                theme::TEXT_MUTED(),
                             );
                         } else {
                             // Two-column masonry, 12px gutter (official
@@ -1807,7 +1807,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                                         Align2::CENTER_CENTER,
                                         "GIF",
                                         FontId::proportional(13.0),
-                                        theme::TEXT_FAINT,
+                                        theme::TEXT_FAINT(),
                                     );
                                 }
                                 if resp.hovered() {
@@ -1843,7 +1843,7 @@ fn gif_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
                 Align2::RIGHT_CENTER,
                 "Powered by Klipy",
                 FontId::proportional(11.0),
-                theme::TEXT_FAINT,
+                theme::TEXT_FAINT(),
             );
 
             if retry {

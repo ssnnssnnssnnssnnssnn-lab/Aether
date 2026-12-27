@@ -54,22 +54,52 @@ const NAV_ITEM_H: f32 = 36.0; // padding 8 + icon 20 + padding 8
 const HEADER_H: f32 = 48.0;
 const PANEL_MAX_W: f32 = 696.0;
 
-const SIDEBAR_BG: Color32 = theme::c(0x323339); // neutral-69, background-base-lower
-const CONTENT_BG: Color32 = theme::c(0x36373e); // neutral-66, background-base-low
-const PANEL_BG: Color32 = theme::c(0x2c2d32); // neutral-73, background-base-lowest
-const TEXT_STRONG: Color32 = Color32::WHITE;
-const TEXT_DEFAULT: Color32 = theme::c(0xf3f3f4);
-const TEXT_SUBTLE: Color32 = theme::c(0xc5c6ca); // neutral-16
-const TEXT_MUTED: Color32 = theme::c(0xabacb2); // neutral-23
-const TEXT_LINK: Color32 = theme::c(0x76aff6); // blue-new-27
-const TEXT_DESTRUCTIVE: Color32 = theme::c(0xffa09b); // red-new-18
-const TEXT_POSITIVE: Color32 = theme::c(0x7ecb94); // green-new-22
-const BLURPLE: Color32 = theme::c(0x5865f2); // blurple-50
-const BLURPLE_HOVER: Color32 = theme::c(0x4452bb); // blurple-60
-const BLURPLE_ACTIVE: Color32 = theme::c(0x3a48a3); // blurple-65
-const RED: Color32 = theme::c(0xd22d39); // red-new-50
-const RED_HOVER: Color32 = theme::c(0xa9232e); // red-new-60
-const RED_ACTIVE: Color32 = theme::c(0x971d28); // red-new-65
+#[allow(non_snake_case)]
+fn SIDEBAR_BG() -> Color32 {
+    theme::palette().background_base_lower
+} // neutral-69, background-base-lower
+#[allow(non_snake_case)]
+fn CONTENT_BG() -> Color32 {
+    theme::palette().background_base_low
+} // neutral-66, background-base-low
+#[allow(non_snake_case)]
+fn PANEL_BG() -> Color32 {
+    theme::palette().background_base_lowest
+} // neutral-73, background-base-lowest
+#[allow(non_snake_case)]
+fn TEXT_STRONG() -> Color32 {
+    theme::palette().text_strong
+}
+#[allow(non_snake_case)]
+fn TEXT_DEFAULT() -> Color32 {
+    theme::palette().text_default
+}
+#[allow(non_snake_case)]
+fn TEXT_SUBTLE() -> Color32 {
+    theme::palette().text_subtle
+} // neutral-16
+#[allow(non_snake_case)]
+fn TEXT_MUTED() -> Color32 {
+    theme::palette().text_muted
+} // neutral-23
+#[allow(non_snake_case)]
+fn TEXT_LINK() -> Color32 {
+    theme::palette().text_link
+} // blue-new-27
+#[allow(non_snake_case)]
+fn TEXT_DESTRUCTIVE() -> Color32 {
+    theme::palette().text_critical
+} // red-new-18
+#[allow(non_snake_case)]
+fn TEXT_POSITIVE() -> Color32 {
+    theme::palette().text_positive
+} // green-new-22
+const BLURPLE: Color32 = theme::raw(0x5865f2); // blurple-50
+const BLURPLE_HOVER: Color32 = theme::raw(0x4452bb); // blurple-60
+const BLURPLE_ACTIVE: Color32 = theme::raw(0x3a48a3); // blurple-65
+const RED: Color32 = theme::raw(0xd22d39); // red-new-50
+const RED_HOVER: Color32 = theme::raw(0xa9232e); // red-new-60
+const RED_ACTIVE: Color32 = theme::raw(0x971d28); // red-new-65
 
 /// rgba(151,151,159,a) — the theme's opacity layer color (`#97979f`),
 /// premultiplied for egui.
@@ -81,15 +111,39 @@ const fn mod_alpha(a: u8) -> Color32 {
         a,
     )
 }
-const BORDER_MUTED: Color32 = mod_alpha(10); // 4% border-muted
-const BORDER_SUBTLE: Color32 = mod_alpha(31); // 12% border-subtle
-const MOD_MUTED: Color32 = mod_alpha(20); // 8% background-mod-muted
-const MOD_NORMAL: Color32 = mod_alpha(41); // 16% background-mod-normal
-const HOVER_BG: Color32 = mod_alpha(31); // 12% interactive-background-hover
-const INPUT_BORDER: Color32 = mod_alpha(51); // 20% input-border-default
-const INPUT_BG: Color32 = Color32::from_rgba_premultiplied(0, 0, 0, 20); // black 8%
+#[allow(non_snake_case)]
+fn BORDER_MUTED() -> Color32 {
+    theme::palette().border_muted
+} // 4% border-muted
+#[allow(non_snake_case)]
+fn BORDER_SUBTLE() -> Color32 {
+    theme::palette().border_subtle
+} // 12% border-subtle
+#[allow(non_snake_case)]
+fn MOD_MUTED() -> Color32 {
+    theme::palette().background_mod_muted
+} // 8% background-mod-muted
+#[allow(non_snake_case)]
+fn MOD_NORMAL() -> Color32 {
+    theme::palette().background_mod_normal
+} // 16% background-mod-normal
+#[allow(non_snake_case)]
+fn HOVER_BG() -> Color32 {
+    theme::palette().interactive_bg_hover
+} // 12% interactive-background-hover
+#[allow(non_snake_case)]
+fn INPUT_BORDER() -> Color32 {
+    theme::palette().input_border
+} // 20% input-border-default
+#[allow(non_snake_case)]
+fn INPUT_BG() -> Color32 {
+    theme::palette().input_bg
+} // black 8%
 /// 8% critical feedback fill (`--background-feedback-mod-critical`).
-const CRITICAL_HOVER: Color32 = Color32::from_rgba_premultiplied(17, 4, 5, 20);
+#[allow(non_snake_case)]
+fn CRITICAL_HOVER() -> Color32 {
+    theme::palette().critical_feedback_bg
+}
 
 // ── Settings tree (module 260957) ───────────────────────────────────────────
 
@@ -248,7 +302,7 @@ impl Page {
             Page::Accessibility => {
                 "accessibility reduced motion contrast saturation text size colorblind"
             }
-            Page::Appearance => "appearance theme dark light message display member list",
+            Page::Appearance => "appearance theme themes dark light ash onyx midnight sync with computer sidebar color themes nitro message display member list",
             Page::PartyMode => "party mode pogger mode fun effects",
             Page::System => "system keybinds keyboard shortcuts hotkeys overlay browser",
             Page::LanguageTime => "language & time language time locale clock 24 hour",
@@ -671,9 +725,9 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     }
                     .as_shape(popup, 12.0),
                 );
-                theme::round_rect(&p, popup, 12.0, SIDEBAR_BG);
+                theme::round_rect(&p, popup, 12.0, SIDEBAR_BG());
             } else {
-                p.rect_filled(popup, 0.0, SIDEBAR_BG);
+                p.rect_filled(popup, 0.0, SIDEBAR_BG());
             }
 
             // ── Sidebar ─────────────────────────────────────────────────────
@@ -685,7 +739,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     sidebar.right_bottom(),
                 ),
                 0.0,
-                BORDER_MUTED,
+                BORDER_MUTED(),
             );
 
             // Fixed content: settings search at the top of the sidebar (the
@@ -796,7 +850,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                             Align2::LEFT_CENTER,
                                             *title,
                                             FontId::proportional(14.0),
-                                            TEXT_MUTED,
+                                            TEXT_MUTED(),
                                         );
                                         ui.add_space(4.0);
                                     }
@@ -827,7 +881,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                                 Pos2::new(bx + NAV_ROW_W, brect.bottom()),
                                             ),
                                             0.0,
-                                            BORDER_SUBTLE,
+                                            BORDER_SUBTLE(),
                                         );
                                         ui.add_space(24.0);
                                     } else {
@@ -859,7 +913,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 vertical_gradient(
                     ui.painter(),
                     grad,
-                    SIDEBAR_BG,
+                    SIDEBAR_BG(),
                     Color32::from_rgba_premultiplied(0, 0, 0, 0),
                 );
             }
@@ -875,13 +929,13 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     sw: 0,
                     se: corner,
                 },
-                CONTENT_BG,
+                CONTENT_BG(),
             );
             if !compact {
                 p.rect_stroke(
                     popup,
                     12.0,
-                    egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+                    egui::Stroke::new(1.0_f32, BORDER_SUBTLE()),
                     eframe::epaint::StrokeKind::Inside,
                 );
             }
@@ -892,7 +946,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Pos2::new(header.right(), header.bottom()),
                 ),
                 0.0,
-                BORDER_MUTED,
+                BORDER_MUTED(),
             );
 
             let nested_title = state.subpage.map(|s| s.title());
@@ -907,13 +961,13 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     .interact(back_rect, Id::new("settings-back"), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if back.hovered() {
-                    theme::round_rect(ui.painter(), back_rect, 8.0, MOD_MUTED);
+                    theme::round_rect(ui.painter(), back_rect, 8.0, MOD_MUTED());
                 }
                 draw(
                     ui.painter(),
                     Icon::ChevronLeft,
                     back_rect.shrink(8.0),
-                    if back.hovered() { TEXT_STRONG } else { TEXT_MUTED },
+                    if back.hovered() { TEXT_STRONG() } else { TEXT_MUTED() },
                     1.8,
                 );
                 if back.clicked() {
@@ -949,7 +1003,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                         Align2::LEFT_CENTER,
                         shown,
                         crumb_font.clone(),
-                        TEXT_DEFAULT,
+                        TEXT_DEFAULT(),
                     );
                 } else {
                     let slash_w = theme::measure(
@@ -970,9 +1024,9 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                         .interact(hit, Id::new(("settings-crumb", i)), Sense::click())
                         .on_hover_cursor(CursorIcon::PointingHand);
                     let color = if crumb_resp.hovered() {
-                        TEXT_STRONG
+                        TEXT_STRONG()
                     } else {
-                        TEXT_SUBTLE
+                        TEXT_SUBTLE()
                     };
                     ui.painter().text(
                         Pos2::new(hx, header.center().y),
@@ -986,7 +1040,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                         Align2::LEFT_CENTER,
                         "/",
                         crumb_font.clone(),
-                        TEXT_SUBTLE,
+                        TEXT_SUBTLE(),
                     );
                     if crumb_resp.clicked() {
                         // Ancestors of the Account subpages are the Account page.
@@ -1005,16 +1059,16 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 .interact(close_r, Id::new("settings-close"), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if close_resp.hovered() {
-                theme::round_rect(ui.painter(), close_r, 8.0, MOD_MUTED);
+                theme::round_rect(ui.painter(), close_r, 8.0, MOD_MUTED());
             }
             draw(
                 ui.painter(),
                 Icon::Close,
                 close_r.shrink(8.0),
                 if close_resp.hovered() {
-                    TEXT_STRONG
+                    TEXT_STRONG()
                 } else {
-                    TEXT_MUTED
+                    TEXT_MUTED()
                 },
                 1.8,
             );
@@ -1211,32 +1265,45 @@ fn paint_nav_item(
     profile_avatar: bool,
 ) {
     let p = ui.painter();
-    if active {
-        theme::round_rect(p, rect, 8.0, MOD_NORMAL);
+    // Official `.item_xyJHva`: hover on a non-active row has no transition;
+    // the active row uses `background-color .3s ease`.
+    let target = if active {
+        MOD_NORMAL()
     } else if hovered {
-        theme::round_rect(
-            p,
-            rect,
-            8.0,
-            if destructive {
-                CRITICAL_HOVER
-            } else {
-                MOD_MUTED
-            },
-        );
+        if destructive {
+            CRITICAL_HOVER()
+        } else {
+            MOD_MUTED()
+        }
+    } else {
+        Color32::TRANSPARENT
+    };
+    let bg = if active {
+        theme::animate_color(
+            ui.ctx(),
+            Id::new(("settings-nav-bg", label)),
+            target,
+            300.0,
+            theme::Easing::Ease,
+        )
+    } else {
+        target
+    };
+    if bg.a() > 0 {
+        theme::round_rect(p, rect, 8.0, bg);
     }
     let fg = if destructive {
-        TEXT_DESTRUCTIVE
+        TEXT_DESTRUCTIVE()
     } else if active || hovered {
-        TEXT_STRONG
+        TEXT_STRONG()
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     };
     let icon_c = Pos2::new(rect.left() + 8.0 + 10.0, rect.center().y);
     let icon_r = Rect::from_center_size(icon_c, Vec2::splat(20.0));
     if profile_avatar {
         if let Some(me) = app.store.me.as_ref() {
-            avatar(p, icon_r, &app.textures, me, None, SIDEBAR_BG);
+            avatar(p, icon_r, &app.textures, me, None, SIDEBAR_BG());
         } else {
             draw(p, Icon::User, icon_r, fg, 1.7);
         }
@@ -1259,7 +1326,7 @@ fn draw_search_input(ui: &mut Ui, rect: Rect, query: &mut String) -> egui::Respo
     let id = Id::new("settings-search");
     let focused = ui.memory(|m| m.has_focus(id));
     let p = ui.painter();
-    theme::round_rect(p, rect, 8.0, INPUT_BG);
+    theme::round_rect(p, rect, 8.0, INPUT_BG());
     if focused {
         p.rect_stroke(
             rect,
@@ -1271,7 +1338,7 @@ fn draw_search_input(ui: &mut Ui, rect: Rect, query: &mut String) -> egui::Respo
         p.rect_stroke(
             rect,
             8.0,
-            egui::Stroke::new(1.0_f32, INPUT_BORDER),
+            egui::Stroke::new(1.0_f32, INPUT_BORDER()),
             eframe::epaint::StrokeKind::Inside,
         );
     }
@@ -1282,7 +1349,7 @@ fn draw_search_input(ui: &mut Ui, rect: Rect, query: &mut String) -> egui::Respo
             Pos2::new(rect.left() + 4.0 + 15.0, rect.center().y),
             Vec2::splat(16.0),
         ),
-        TEXT_MUTED,
+        TEXT_MUTED(),
         1.6,
     );
 
@@ -1303,8 +1370,8 @@ fn draw_search_input(ui: &mut Ui, rect: Rect, query: &mut String) -> egui::Respo
             .frame(false)
             .margin(Vec2::new(0.0, 2.0))
             .font(FontId::proportional(14.0))
-            .text_color(TEXT_DEFAULT)
-            .hint_text(egui::RichText::new("Search Settings Actions").color(TEXT_MUTED))
+            .text_color(TEXT_DEFAULT())
+            .hint_text(egui::RichText::new("Search Settings Actions").color(TEXT_MUTED()))
             .desired_width(text_rect.width()),
     );
 
@@ -1321,9 +1388,9 @@ fn draw_search_input(ui: &mut Ui, rect: Rect, query: &mut String) -> egui::Respo
             Icon::Close,
             Rect::from_center_size(clear_rect.center(), Vec2::splat(14.0)),
             if clear.hovered() {
-                TEXT_STRONG
+                TEXT_STRONG()
             } else {
-                TEXT_MUTED
+                TEXT_MUTED()
             },
             1.6,
         );
@@ -1343,14 +1410,14 @@ fn draw_search_empty(ui: &mut Ui, center_top: Pos2) {
         Align2::CENTER_TOP,
         "No search results found",
         FontId::proportional(14.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     ui.painter().text(
         Pos2::new(center_top.x, center_top.y + 20.0),
         Align2::CENTER_TOP,
         "We tried, but came up empty.",
         FontId::proportional(14.0),
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
 }
 
@@ -1402,7 +1469,7 @@ fn draw_sidebar_footer(
             Align2::LEFT_TOP,
             line,
             font.clone(),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
     let copied = version_resp.clicked();
@@ -1435,9 +1502,9 @@ fn draw_sidebar_footer(
             *label,
             font.clone(),
             if resp.hovered() || is_more_open {
-                TEXT_SUBTLE
+                TEXT_SUBTLE()
             } else {
-                TEXT_MUTED
+                TEXT_MUTED()
             },
         );
         if resp.clicked() {
@@ -1464,7 +1531,7 @@ fn draw_sidebar_footer(
                 Align2::LEFT_CENTER,
                 "•",
                 font.clone(),
-                TEXT_MUTED,
+                TEXT_MUTED(),
             );
             lx += theme::measure(ui.painter(), "•", font.clone()).x + 5.0;
         }
@@ -1501,11 +1568,11 @@ fn draw_more_popout(
                 10.0,
                 Color32::from_rgba_premultiplied(0, 0, 0, 40),
             );
-            theme::round_rect(ui.painter(), rect, 8.0, PANEL_BG);
+            theme::round_rect(ui.painter(), rect, 8.0, PANEL_BG());
             ui.painter().rect_stroke(
                 rect,
                 8.0,
-                egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+                egui::Stroke::new(1.0_f32, BORDER_SUBTLE()),
                 eframe::epaint::StrokeKind::Inside,
             );
             for (i, label) in items.iter().enumerate() {
@@ -1517,14 +1584,14 @@ fn draw_more_popout(
                     .interact(r, Id::new(("settings-more-item", i)), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if resp.hovered() {
-                    theme::round_rect(ui.painter(), r, 4.0, MOD_MUTED);
+                    theme::round_rect(ui.painter(), r, 4.0, MOD_MUTED());
                 }
                 ui.painter().text(
                     Pos2::new(r.left() + 8.0, r.center().y),
                     Align2::LEFT_CENTER,
                     *label,
                     FontId::proportional(14.0),
-                    TEXT_DEFAULT,
+                    TEXT_DEFAULT(),
                 );
                 if resp.clicked() {
                     chosen = Some(i);
@@ -1633,6 +1700,7 @@ fn button_w(p: &egui::Painter, label: &str) -> f32 {
 }
 
 fn draw_button(
+    ctx: &egui::Context,
     p: &egui::Painter,
     rect: Rect,
     label: &str,
@@ -1640,8 +1708,15 @@ fn draw_button(
     hovered: bool,
     pressed: bool,
 ) {
+    let btn_id = Id::new(("settings-draw-btn", label, rect.min.x.to_bits(), rect.min.y.to_bits()));
     if kind.is_link() {
-        let color = if hovered { TEXT_STRONG } else { TEXT_LINK };
+        let color = theme::animate_color(
+            ctx,
+            btn_id.with("link-color"),
+            if hovered { TEXT_STRONG() } else { TEXT_LINK() },
+            150.0,
+            theme::Easing::EaseOut,
+        );
         let font = FontId::proportional(14.0);
         let tw = theme::measure(p, label, font.clone()).x;
         let x = rect.center().x - tw / 2.0;
@@ -1652,18 +1727,31 @@ fn draw_button(
             font,
             color,
         );
-        if hovered {
+        let u = theme::animate_f32(
+            ctx,
+            btn_id.with("link-underline"),
+            if hovered { 1.0 } else { 0.0 },
+            150.0,
+            theme::Easing::EaseOut,
+        );
+        if u > 0.01 {
+            let line_c = Color32::from_rgba_unmultiplied(
+                color.r(),
+                color.g(),
+                color.b(),
+                (255.0 * u).round() as u8,
+            );
             p.line_segment(
                 [
                     Pos2::new(x, rect.center().y + 8.0),
-                    Pos2::new(x + tw, rect.center().y + 8.0),
+                    Pos2::new(x + tw * u, rect.center().y + 8.0),
                 ],
-                egui::Stroke::new(1.0_f32, color),
+                egui::Stroke::new(1.0_f32, line_c),
             );
         }
         return;
     }
-    let (fill, border, text_color) = match kind {
+    let (fill_target, border, text_color) = match kind {
         ButtonKind::Secondary => (
             if pressed {
                 mod_alpha(51)
@@ -1672,8 +1760,8 @@ fn draw_button(
             } else {
                 mod_alpha(31)
             },
-            BORDER_MUTED,
-            TEXT_STRONG,
+            BORDER_MUTED(),
+            TEXT_STRONG(),
         ),
         ButtonKind::Brand => (
             if pressed {
@@ -1684,7 +1772,7 @@ fn draw_button(
                 BLURPLE
             },
             mod_alpha(20),
-            TEXT_STRONG,
+            TEXT_STRONG(),
         ),
         ButtonKind::CriticalPrimary => (
             if pressed {
@@ -1695,7 +1783,7 @@ fn draw_button(
                 RED
             },
             mod_alpha(20),
-            TEXT_STRONG,
+            TEXT_STRONG(),
         ),
         ButtonKind::CriticalSecondary => (
             if pressed {
@@ -1705,11 +1793,20 @@ fn draw_button(
             } else {
                 mod_alpha(31)
             },
-            BORDER_MUTED,
-            TEXT_DESTRUCTIVE,
+            BORDER_MUTED(),
+            TEXT_DESTRUCTIVE(),
         ),
         ButtonKind::Link => unreachable!(),
     };
+    // Official `.button_F7qvhY:hover` transitions background/color/border
+    // with .15s ease-out.
+    let fill = theme::animate_color(
+        ctx,
+        btn_id.with("fill"),
+        fill_target,
+        150.0,
+        theme::Easing::EaseOut,
+    );
     theme::round_rect(p, rect, 8.0, fill);
     p.rect_stroke(
         rect,
@@ -1777,7 +1874,7 @@ fn setting_row<'a>(
         p.layout(
             d.to_string(),
             FontId::proportional(14.0),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             content_w,
         )
     });
@@ -1820,7 +1917,7 @@ fn setting_row<'a>(
                     Align2::LEFT_CENTER,
                     *t,
                     FontId::proportional(16.0),
-                    TEXT_SUBTLE,
+                    TEXT_SUBTLE(),
                 );
             }
             TrailItem::TextColored(t, color) => {
@@ -1842,6 +1939,7 @@ fn setting_row<'a>(
                     .interact(brect, Id::new(("settings-btn", *id)), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 draw_button(
+                    ui.ctx(),
                     &p,
                     brect,
                     label,
@@ -1860,13 +1958,13 @@ fn setting_row<'a>(
                     .interact(brect, Id::new(("settings-actionicon", *id)), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if resp.hovered() {
-                    theme::round_rect(&p, brect, 8.0, MOD_MUTED);
+                    theme::round_rect(&p, brect, 8.0, MOD_MUTED());
                 }
                 draw(
                     &p,
                     *icon,
                     Rect::from_center_size(brect.center(), Vec2::splat(16.0)),
-                    if resp.hovered() { TEXT_STRONG } else { TEXT_SUBTLE },
+                    if resp.hovered() { TEXT_STRONG() } else { TEXT_SUBTLE() },
                     1.7,
                 );
                 if resp.clicked() {
@@ -1880,7 +1978,7 @@ fn setting_row<'a>(
                     .interact(brect, Id::new(("settings-iconbtn", *id)), Sense::click())
                     .on_hover_cursor(CursorIcon::PointingHand);
                 if resp.hovered() {
-                    theme::round_rect(&p, brect, 8.0, MOD_MUTED);
+                    theme::round_rect(&p, brect, 8.0, MOD_MUTED());
                 }
                 let _ = icon;
                 // Horizontal ellipsis (`Options`).
@@ -1888,7 +1986,7 @@ fn setting_row<'a>(
                     p.circle_filled(
                         Pos2::new(brect.center().x + dx, brect.center().y),
                         1.7,
-                        if resp.hovered() { TEXT_STRONG } else { TEXT_SUBTLE },
+                        if resp.hovered() { TEXT_STRONG() } else { TEXT_SUBTLE() },
                     );
                 }
                 if resp.clicked() {
@@ -1910,19 +2008,19 @@ fn setting_row<'a>(
     };
     let hovered = row_resp.as_ref().is_some_and(|r| r.hovered());
     if hovered {
-        theme::round_rect(&p, hit_rect, 16.0, HOVER_BG);
+        theme::round_rect(&p, hit_rect, 16.0, HOVER_BG());
     }
 
     // Leading element.
     let mut cx = hit_rect.left() + 12.0;
     if let RowLeading::Icon(icon) = leading {
         let box_r = Rect::from_center_size(Pos2::new(cx + 18.0, cy), Vec2::splat(36.0));
-        theme::round_rect(&p, box_r, 18.0, MOD_MUTED);
+        theme::round_rect(&p, box_r, 18.0, MOD_MUTED());
         draw(
             &p,
             icon,
             Rect::from_center_size(box_r.center(), Vec2::splat(20.0)),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             1.7,
         );
         cx += 36.0 + 12.0;
@@ -1935,10 +2033,10 @@ fn setting_row<'a>(
         Align2::LEFT_CENTER,
         title_text,
         title_font,
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     if let Some(g) = desc_galley {
-        p.galley(Pos2::new(cx, content_top + title_h + 4.0), g, TEXT_SUBTLE);
+        p.galley(Pos2::new(cx, content_top + title_h + 4.0), g, TEXT_SUBTLE());
     }
 
     if let Some(r) = row_resp {
@@ -1968,7 +2066,7 @@ fn category(ui: &mut Ui, width: f32, title: &str, subtitle: Option<&str>) {
         p.layout(
             s.to_string(),
             FontId::proportional(14.0),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             width,
         )
     });
@@ -1983,10 +2081,10 @@ fn category(ui: &mut Ui, width: f32, title: &str, subtitle: Option<&str>) {
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(24.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     if let Some(g) = sub_galley {
-        p.galley(Pos2::new(rect.left(), rect.top() + title_h + 4.0), g, TEXT_SUBTLE);
+        p.galley(Pos2::new(rect.left(), rect.top() + title_h + 4.0), g, TEXT_SUBTLE());
     }
 }
 
@@ -2000,7 +2098,7 @@ fn divider(ui: &mut Ui, width: f32) {
             Vec2::new(width, 1.0),
         ),
         0.0,
-        BORDER_SUBTLE,
+        BORDER_SUBTLE(),
     );
 }
 
@@ -2015,7 +2113,7 @@ fn group_heading(ui: &mut Ui, width: f32, text: &str) {
         Align2::LEFT_CENTER,
         text,
         FontId::proportional(16.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
 }
 
@@ -2040,8 +2138,16 @@ fn paragraph(ui: &mut Ui, width: f32, text: &str, color: Color32) {
 
 /// Official switch geometry: 40x24 pill, 16px thumb. Off: neutral overlay
 /// 12% fill; on: blurple-50, hover blurple-60, pressed blurple-65.
-fn draw_switch(p: &egui::Painter, rect: Rect, on: bool, hovered: bool, pressed: bool) {
-    let fill = if on {
+fn draw_switch(
+    ctx: &egui::Context,
+    p: &egui::Painter,
+    rect: Rect,
+    on: bool,
+    hovered: bool,
+    pressed: bool,
+    id: Id,
+) {
+    let fill_target = if on {
         if pressed {
             BLURPLE_ACTIVE
         } else if hovered {
@@ -2054,13 +2160,25 @@ fn draw_switch(p: &egui::Painter, rect: Rect, on: bool, hovered: bool, pressed: 
     } else {
         mod_alpha(31)
     };
+    let fill = theme::animate_color(
+        ctx,
+        id.with("switch-fill"),
+        fill_target,
+        150.0,
+        theme::Easing::EaseOut,
+    );
     theme::round_rect(p, rect, 12.0, fill);
     let r = 8.0_f32;
-    let cx = if on {
-        rect.right() - 2.0 - r
-    } else {
-        rect.left() + 2.0 + r
-    };
+    let off_cx = rect.left() + 2.0 + r;
+    let on_cx = rect.right() - 2.0 - r;
+    let t = theme::animate_f32(
+        ctx,
+        id.with("switch-thumb"),
+        if on { 1.0 } else { 0.0 },
+        200.0,
+        theme::Easing::EaseOut,
+    );
+    let cx = off_cx + (on_cx - off_cx) * t;
     p.circle_filled(Pos2::new(cx, rect.center().y), r, Color32::WHITE);
 }
 
@@ -2086,7 +2204,7 @@ fn toggle_row(
         p.layout(
             d.to_string(),
             FontId::proportional(14.0),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             content_w,
         )
     });
@@ -2105,27 +2223,41 @@ fn toggle_row(
         } else {
             CursorIcon::PointingHand
         });
-    if resp.hovered() && !disabled {
-        theme::round_rect(&p, hit, 16.0, HOVER_BG);
+    let row_bg = theme::animate_color(
+        ui.ctx(),
+        resp.id.with("row-hover-bg"),
+        if resp.hovered() && !disabled {
+            HOVER_BG()
+        } else {
+            Color32::TRANSPARENT
+        },
+        150.0,
+        theme::Easing::EaseOut,
+    );
+    if row_bg.a() > 0 {
+        theme::round_rect(&p, hit, 16.0, row_bg);
     }
     let sw = Rect::from_center_size(
         Pos2::new(hit.right() - 12.0 - 20.0, hit.center().y),
         Vec2::new(40.0, 24.0),
     );
     draw_switch(
+        ui.ctx(),
         &p,
         sw,
         *value,
         resp.hovered() && !disabled,
         resp.is_pointer_button_down_on(),
+        resp.id.with("switch"),
     );
     if disabled {
         // Mute the switch for non-interactive rows.
+        let base = theme::palette().background_base_low;
         theme::round_rect(
             &p,
             sw,
             12.0,
-            Color32::from_rgba_unmultiplied(0x36, 0x37, 0x3e, 120),
+            Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 120),
         );
     }
     let content_top = hit.top() + (row_h - content_h) / 2.0;
@@ -2134,13 +2266,13 @@ fn toggle_row(
         Align2::LEFT_CENTER,
         title_text,
         title_font,
-        if disabled { TEXT_MUTED } else { TEXT_STRONG },
+        if disabled { TEXT_MUTED() } else { TEXT_STRONG() },
     );
     if let Some(g) = desc_galley {
         p.galley(
             Pos2::new(hit.left() + 12.0, content_top + title_h + 4.0),
             g,
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
         );
     }
     if resp.clicked() && !disabled {
@@ -2166,7 +2298,7 @@ fn slider_row(ui: &mut Ui, width: f32, title: &str, value: &mut f32) {
         Align2::LEFT_CENTER,
         title,
         FontId::proportional(16.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     let pct_text = format!("{}%", value.round() as i32);
     let pct_font = FontId::proportional(14.0);
@@ -2177,7 +2309,7 @@ fn slider_row(ui: &mut Ui, width: f32, title: &str, value: &mut f32) {
         Align2::LEFT_CENTER,
         &pct_text,
         pct_font,
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     let track_left = hit.left() + row_w * 0.5 + 16.0;
     let track_right = pct_x - 16.0 - 8.0;
@@ -2338,7 +2470,7 @@ fn category_with_button(
         p.layout(
             s.to_string(),
             FontId::proportional(14.0),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             width,
         )
     });
@@ -2353,15 +2485,16 @@ fn category_with_button(
         Align2::LEFT_CENTER,
         title_text,
         title_font,
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     if let Some(g) = sub_galley {
-        p.galley(Pos2::new(rect.left(), rect.top() + 36.0), g, TEXT_SUBTLE);
+        p.galley(Pos2::new(rect.left(), rect.top() + 36.0), g, TEXT_SUBTLE());
     }
     let resp = ui
         .interact(brect, hit_id, Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     draw_button(
+        ui.ctx(),
         &p,
         brect,
         button_label,
@@ -2461,12 +2594,12 @@ fn standing_state_info(state: u16) -> (&'static str, &'static str, Color32) {
         AccountStanding::SUSPENDED => (
             "Suspended",
             "Due to serious policy violations, your account is permanently suspended. You can no longer use Discord.",
-            TEXT_MUTED,
+            TEXT_MUTED(),
         ),
         _ => (
             "All good",
             "Thank you for upholding Discord's Terms of Service and Community Guidelines. If you have a violation, it will appear here.",
-            TEXT_POSITIVE,
+            TEXT_POSITIVE(),
         ),
     }
 }
@@ -2495,7 +2628,7 @@ fn account_panel(
         None,
         RowLeading::None,
         &[
-            TrailItem::TextColored(&handle, TEXT_SUBTLE),
+            TrailItem::TextColored(&handle, TEXT_SUBTLE()),
             TrailItem::Button("Edit", ButtonKind::Secondary, "edit-username"),
         ],
         false,
@@ -2509,7 +2642,7 @@ fn account_panel(
     let mut email_trail: Vec<TrailItem> = Vec::new();
     if let Some(email) = me.email.as_deref() {
         email_display = mask_email_addr(email, state.reveal_email);
-        email_trail.push(TrailItem::TextColored(&email_display, TEXT_SUBTLE));
+        email_trail.push(TrailItem::TextColored(&email_display, TEXT_SUBTLE()));
         email_trail.push(TrailItem::Button(
             if state.reveal_email { "Hide" } else { "Reveal" },
             ButtonKind::Link,
@@ -2532,7 +2665,7 @@ fn account_panel(
     let phone_display;
     if let Some(phone) = me.phone.as_deref() {
         phone_display = mask_phone(phone, state.reveal_phone);
-        phone_trail.push(TrailItem::TextColored(&phone_display, TEXT_SUBTLE));
+        phone_trail.push(TrailItem::TextColored(&phone_display, TEXT_SUBTLE()));
         phone_trail.push(TrailItem::Button(
             if state.reveal_phone { "Hide" } else { "Reveal" },
             ButtonKind::Link,
@@ -2631,13 +2764,13 @@ fn account_panel(
         (
             "Unavailable".to_string(),
             "We couldn't load your account standing. Open to retry.".to_string(),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         )
     } else {
         (
             "Loading".to_string(),
             "Loading your account standing...".to_string(),
-            TEXT_MUTED,
+            TEXT_MUTED(),
         )
     };
     let out = setting_row(
@@ -2803,7 +2936,7 @@ fn devices_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut Setti
         ui,
         width,
         "These are all the devices that are currently logged-in with your Discord account. Log out of devices that you don't recognize.",
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     ui.add_space(8.0);
 
@@ -2825,7 +2958,7 @@ fn devices_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut Setti
     }
 
     let Some(all) = app.store.sessions.clone() else {
-        paragraph(ui, width, "Loading...", TEXT_MUTED);
+        paragraph(ui, width, "Loading...", TEXT_MUTED());
         return;
     };
 
@@ -2849,7 +2982,7 @@ fn devices_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut Setti
             ui,
             width,
             "This device isn't listed under your known sessions.",
-            TEXT_MUTED,
+            TEXT_MUTED(),
         );
     }
 
@@ -2986,7 +3119,10 @@ fn session_row(app: &mut AetherApp, ui: &mut Ui, width: f32, sess: &AuthSession,
 
 // ── Account / Account Standing (nested panel) ───────────────────────────────
 
-const CARD_BG: Color32 = theme::c(0x393b41);
+#[allow(non_snake_case)]
+fn CARD_BG() -> Color32 {
+    theme::palette().background_surface_high
+}
 
 fn standing_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut SettingsState) {
     if let Some(err) = app.store.account_standing_error.clone() {
@@ -2994,7 +3130,7 @@ fn standing_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut Sett
             ui,
             width,
             "Something went wrong...",
-            TEXT_DESTRUCTIVE,
+            TEXT_DESTRUCTIVE(),
         );
         let out = setting_row(
             ui,
@@ -3012,7 +3148,7 @@ fn standing_panel(app: &mut AetherApp, ui: &mut Ui, width: f32, state: &mut Sett
         return;
     }
     let Some(hub) = app.store.account_standing.clone() else {
-        paragraph(ui, width, "Loading your account standing...", TEXT_MUTED);
+        paragraph(ui, width, "Loading your account standing...", TEXT_MUTED());
         return;
     };
 
@@ -3045,7 +3181,7 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
     let desc_galley = p.layout(
         desc.to_string(),
         FontId::proportional(14.0),
-        TEXT_DEFAULT,
+        TEXT_DEFAULT(),
         right_w,
     );
     let title_h = 32.0_f32;
@@ -3054,11 +3190,11 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
     let right_h = title_h + 4.0 + desc_h + 16.0 + timeline_h;
     let card_h = (right_h + pad * 2.0).max(avatar_size + pad * 2.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, card_h), Sense::hover());
-    theme::round_rect(&p, rect, 12.0, CARD_BG);
+    theme::round_rect(&p, rect, 12.0, CARD_BG());
     p.rect_stroke(
         rect,
         12.0,
-        egui::Stroke::new(1.0_f32, BORDER_MUTED),
+        egui::Stroke::new(1.0_f32, BORDER_MUTED()),
         eframe::epaint::StrokeKind::Inside,
     );
 
@@ -3068,7 +3204,7 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
         Vec2::splat(avatar_size),
     );
     if let Some(me) = app.store.me.as_ref() {
-        avatar(&p, av_rect, &app.textures, me, None, CARD_BG);
+        avatar(&p, av_rect, &app.textures, me, None, CARD_BG());
     } else {
         theme::round_rect(&p, av_rect, avatar_size / 2.0, BLURPLE);
         p.text(
@@ -3088,7 +3224,7 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
         Align2::LEFT_CENTER,
         prefix,
         title_font.clone(),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     if prefix_w < right_w {
         let shown = theme::fit_text(&p, title_label, &title_font, (right_w - prefix_w).max(10.0));
@@ -3101,16 +3237,16 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
         );
     }
     let _ = title_w;
-    p.galley(Pos2::new(rx, top + title_h + 4.0), desc_galley, TEXT_DEFAULT);
+    p.galley(Pos2::new(rx, top + title_h + 4.0), desc_galley, TEXT_DEFAULT());
 
     // Five-state timeline.
     let tl_top = top + title_h + 4.0 + desc_h + 16.0;
     let states: [(u16, &str, Color32); 5] = [
-        (AccountStanding::ALL_GOOD, "All good", TEXT_POSITIVE),
+        (AccountStanding::ALL_GOOD, "All good", TEXT_POSITIVE()),
         (AccountStanding::LIMITED, "Limited", theme::c(0xf0b232)),
         (AccountStanding::VERY_LIMITED, "Very limited", theme::c(0xec9b45)),
         (AccountStanding::AT_RISK, "At risk", theme::c(0xf23f42)),
-        (AccountStanding::SUSPENDED, "Suspended", TEXT_MUTED),
+        (AccountStanding::SUSPENDED, "Suspended", TEXT_MUTED()),
     ];
     let col_w = right_w / states.len() as f32;
     let line_y = tl_top + 12.0;
@@ -3153,7 +3289,7 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
             }
         } else {
             // Hollow ring style dot on the line.
-            p.circle_filled(Pos2::new(cx, line_y), 7.0, CARD_BG);
+            p.circle_filled(Pos2::new(cx, line_y), 7.0, CARD_BG());
             p.circle_filled(Pos2::new(cx, line_y), 5.0, mod_alpha(102));
         }
         let label_font = FontId::proportional(14.0);
@@ -3163,7 +3299,7 @@ fn standing_hero(app: &AetherApp, ui: &mut Ui, width: f32, hub: &SafetyHub) {
             Align2::CENTER_CENTER,
             shown,
             label_font,
-            if is_current { TEXT_DEFAULT } else { TEXT_SUBTLE },
+            if is_current { TEXT_DEFAULT() } else { TEXT_SUBTLE() },
         );
     }
 }
@@ -3247,7 +3383,7 @@ fn standing_violations(
         .interact(hrect, Id::new(("standing-dropdown", active)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     if resp.hovered() {
-        theme::round_rect(&p, hrect, 8.0, HOVER_BG);
+        theme::round_rect(&p, hrect, 8.0, HOVER_BG());
     }
     let icon_r = Rect::from_center_size(
         Pos2::new(hrect.left() + 12.0 + 10.0, hrect.center().y),
@@ -3257,12 +3393,12 @@ fn standing_violations(
     let icon_color = if active {
         let (_l, _d, c) = standing_state_info(hub.account_standing.state);
         if hub.account_standing.state == AccountStanding::ALL_GOOD && active {
-            TEXT_MUTED
+            TEXT_MUTED()
         } else {
             c
         }
     } else {
-        TEXT_MUTED
+        TEXT_MUTED()
     };
     p.circle_stroke(
         icon_r.center(),
@@ -3281,14 +3417,14 @@ fn standing_violations(
         Align2::LEFT_CENTER,
         &header_title,
         FontId::proportional(16.0),
-        TEXT_DEFAULT,
+        TEXT_DEFAULT(),
     );
     p.text(
         Pos2::new(hrect.left() + 44.0, hrect.center().y + 11.0),
         Align2::LEFT_CENTER,
         header_desc,
         FontId::proportional(14.0),
-        TEXT_MUTED,
+        TEXT_MUTED(),
     );
     // Caret.
     let caret_c = Pos2::new(hrect.right() - 18.0, hrect.center().y);
@@ -3298,14 +3434,14 @@ fn standing_violations(
             Pos2::new(caret_c.x - 5.0, caret_c.y - 2.5 * dir),
             Pos2::new(caret_c.x, caret_c.y + 2.5 * dir),
         ],
-        egui::Stroke::new(1.8_f32, TEXT_MUTED),
+        egui::Stroke::new(1.8_f32, TEXT_MUTED()),
     );
     p.line_segment(
         [
             Pos2::new(caret_c.x + 5.0, caret_c.y - 2.5 * dir),
             Pos2::new(caret_c.x, caret_c.y + 2.5 * dir),
         ],
-        egui::Stroke::new(1.8_f32, TEXT_MUTED),
+        egui::Stroke::new(1.8_f32, TEXT_MUTED()),
     );
     if resp.clicked() {
         if active {
@@ -3339,7 +3475,7 @@ fn standing_violations(
     }
     let body_h = rows_h + 16.0;
     let (brect, _) = ui.allocate_exact_size(Vec2::new(width, body_h), Sense::hover());
-    theme::round_rect(&p, brect, 8.0, CARD_BG);
+    theme::round_rect(&p, brect, 8.0, CARD_BG());
     let mut y = brect.top() + 8.0;
     if shown_items.is_empty() {
         if active {
@@ -3349,7 +3485,7 @@ fn standing_violations(
                 &p,
                 Rect::from_center_size(icon_c, Vec2::splat(36.0)),
                 18.0,
-                MOD_MUTED,
+                MOD_MUTED(),
             );
             draw(
                 &p,
@@ -3363,14 +3499,14 @@ fn standing_violations(
                 Align2::CENTER_CENTER,
                 "Your account doesn't have any active violations.",
                 FontId::proportional(16.0),
-                TEXT_STRONG,
+                TEXT_STRONG(),
             );
             p.text(
                 Pos2::new(brect.center().x, y + 82.0),
                 Align2::CENTER_CENTER,
                 "If you break Discord's rules, we'll let you know about it here.",
                 FontId::proportional(12.0),
-                TEXT_SUBTLE,
+                TEXT_SUBTLE(),
             );
         } else {
             p.text(
@@ -3378,7 +3514,7 @@ fn standing_violations(
                 Align2::CENTER_CENTER,
                 "Your account doesn't have any expired violations.",
                 FontId::proportional(14.0),
-                TEXT_SUBTLE,
+                TEXT_SUBTLE(),
             );
         }
     } else {
@@ -3394,7 +3530,7 @@ fn standing_violations(
                     Align2::LEFT_CENTER,
                     stamp,
                     FontId::proportional(12.0),
-                    TEXT_POSITIVE,
+                    TEXT_POSITIVE(),
                 );
             } else {
                 p.text(
@@ -3402,7 +3538,7 @@ fn standing_violations(
                     Align2::LEFT_CENTER,
                     stamp,
                     FontId::proportional(12.0),
-                    TEXT_MUTED,
+                    TEXT_MUTED(),
                 );
             }
             let headline = classification_headline(c);
@@ -3413,7 +3549,7 @@ fn standing_violations(
                 Align2::LEFT_CENTER,
                 shown,
                 font,
-                TEXT_STRONG,
+                TEXT_STRONG(),
             );
             y += 64.0 + item_gap;
         }
@@ -3427,14 +3563,14 @@ fn standing_violations(
                 .interact(btn, Id::new(("standing-more", active)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if resp.hovered() {
-                theme::round_rect(&p, btn, 6.0, HOVER_BG);
+                theme::round_rect(&p, btn, 6.0, HOVER_BG());
             }
             p.text(
                 btn.center(),
                 Align2::CENTER_CENTER,
                 format!("See {next} more"),
                 FontId::proportional(14.0),
-                if resp.hovered() { TEXT_STRONG } else { TEXT_SUBTLE },
+                if resp.hovered() { TEXT_STRONG() } else { TEXT_SUBTLE() },
             );
             if resp.clicked() {
                 if active {
@@ -3492,11 +3628,11 @@ fn keybind_row(ui: &mut Ui, width: f32, action: &str, keys: &[&str]) {
     for (i, key) in keys.iter().enumerate().rev() {
         let w = widths[keys.len() - 1 - i];
         let cap = Rect::from_min_size(Pos2::new(x - w, hit.center().y - cap_h / 2.0), Vec2::new(w, cap_h));
-        theme::round_rect(&p, cap, 4.0, PANEL_BG);
+        theme::round_rect(&p, cap, 4.0, PANEL_BG());
         p.rect_stroke(
             cap,
             4.0,
-            egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+            egui::Stroke::new(1.0_f32, BORDER_SUBTLE()),
             eframe::epaint::StrokeKind::Inside,
         );
         p.text(
@@ -3504,7 +3640,7 @@ fn keybind_row(ui: &mut Ui, width: f32, action: &str, keys: &[&str]) {
             Align2::CENTER_CENTER,
             *key,
             cap_font.clone(),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
         );
         x -= w + 4.0;
     }
@@ -3513,7 +3649,7 @@ fn keybind_row(ui: &mut Ui, width: f32, action: &str, keys: &[&str]) {
         Align2::LEFT_CENTER,
         action,
         FontId::proportional(16.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
 }
 
@@ -3605,7 +3741,7 @@ fn data_privacy_panel(
         width,
         "Signed in as",
         None,
-        &[TrailItem::TextColored(&handle, TEXT_SUBTLE)],
+        &[TrailItem::TextColored(&handle, TEXT_SUBTLE())],
     );
     toggle_mock(
         ui,
@@ -3621,14 +3757,14 @@ fn data_privacy_panel(
         width,
         "Session storage",
         Some("Your session token is stored locally on this device only."),
-        &[TrailItem::TextColored("Local", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Local", TEXT_SUBTLE())],
     );
     info_row(
         ui,
         width,
         "Blocked users",
         Some("Users you've blocked can't message you or see your presence."),
-        &[TrailItem::TextColored("0", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("0", TEXT_SUBTLE())],
     );
 
     divider(ui, width);
@@ -3638,7 +3774,7 @@ fn data_privacy_panel(
         ui,
         width,
         "Aether talks only to Discord's official API using your own session. Your token never leaves this device, and no data is sent to third parties. You can log out at any time to revoke this device's session.",
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     let out = setting_row(
         ui,
@@ -3660,8 +3796,516 @@ fn data_privacy_panel(
 
 // ── Appearance ──────────────────────────────────────────────────────────────
 
+struct GradientPreset {
+    name: &'static str,
+    /// `(hex rgb, stop 0..=100)` pairs from the official web bundle.
+    colors: &'static [(u32, f32)],
+}
+
+/// Official `BACKGROUND_GRADIENT_PRESET` list (module 385803): Light presets,
+/// Dark presets, then the Blurple Twilight preset. Easter Egg is excluded from
+/// the picker by `Qm`.
+const GRADIENT_PRESETS: &[GradientPreset] = &[
+    GradientPreset {
+        name: "Mint Apple",
+        colors: &[(0x56b69f, 6.15), (0x63bc61, 48.7), (0x9eca67, 93.07)],
+    },
+    GradientPreset {
+        name: "Citrus Sherbert",
+        colors: &[(0xf3b336, 31.1), (0xee8558, 67.09)],
+    },
+    GradientPreset {
+        name: "Retro Raincloud",
+        colors: &[(0x3a7ca1, 5.64), (0x7f7eb9, 26.38), (0x7f7eb9, 49.92), (0x3a7ca1, 73.12)],
+    },
+    GradientPreset {
+        name: "Hanami",
+        colors: &[(0xefaab3, 3.56), (0xefd696, 35.49), (0xa6daa2, 68.78)],
+    },
+    GradientPreset {
+        name: "Sunrise",
+        colors: &[(0x9f4175, 8.62), (0xc49064, 48.07), (0xa6953d, 76.04)],
+    },
+    GradientPreset {
+        name: "Cotton Candy",
+        colors: &[(0xf4abb8, 8.5), (0xb1c2fc, 94.28)],
+    },
+    GradientPreset {
+        name: "LoFi Vibes",
+        colors: &[(0xa4c0f7, 7.08), (0xa9e4e8, 34.94), (0xb0e2b8, 65.12), (0xcfdfa2, 96.23)],
+    },
+    GradientPreset {
+        name: "Desert Khaki",
+        colors: &[(0xe7dbd0, 12.92), (0xdfd0b2, 32.92), (0xe0d6a3, 52.11)],
+    },
+    GradientPreset {
+        name: "Sunset",
+        colors: &[(0x48288c, 27.57), (0xdb7f4b, 71.25)],
+    },
+    GradientPreset {
+        name: "Chroma Glow",
+        colors: &[
+            (0x0eb5bf, 3.94),
+            (0x4c0ce0, 26.1),
+            (0xa308a7, 39.82),
+            (0x9a53ff, 56.89),
+            (0x218be0, 76.45),
+        ],
+    },
+    GradientPreset {
+        name: "Forest",
+        colors: &[
+            (0x142215, 11.2),
+            (0x2d4d39, 29.93),
+            (0x454c32, 48.64),
+            (0x5a7c58, 67.85),
+            (0xa98e4b, 83.54),
+        ],
+    },
+    GradientPreset {
+        name: "Crimson Moon",
+        colors: &[(0x950909, 16.17), (0x000000, 72.0)],
+    },
+    GradientPreset {
+        name: "Midnight Blurple",
+        colors: &[(0x5348ca, 11.21), (0x140730, 61.92)],
+    },
+    GradientPreset {
+        name: "Mars",
+        colors: &[(0x895240, 14.61), (0x8f4343, 74.62)],
+    },
+    GradientPreset {
+        name: "Dusk",
+        colors: &[(0x665069, 12.84), (0x91a3d1, 85.99)],
+    },
+    GradientPreset {
+        name: "Under the Sea",
+        colors: &[(0x647962, 1.91), (0x588575, 48.99), (0x6a8482, 96.35)],
+    },
+    GradientPreset {
+        name: "Retro Storm",
+        colors: &[(0x3a7ca1, 5.64), (0x58579a, 26.38), (0x58579a, 49.92), (0x3a7ca1, 73.12)],
+    },
+    GradientPreset {
+        name: "Neon Nights",
+        colors: &[(0x01a89e, 0.0), (0x7d60ba, 50.0), (0xb43898, 100.0)],
+    },
+    GradientPreset {
+        name: "Strawberry Lemonade",
+        colors: &[(0xaf1a6c, 18.79), (0xc26b20, 49.76), (0xe7a525, 80.72)],
+    },
+    GradientPreset {
+        name: "Aurora",
+        colors: &[
+            (0x062053, 10.39),
+            (0x191fbb, 26.87),
+            (0x13929a, 48.31),
+            (0x218573, 64.98),
+            (0x051a81, 92.5),
+        ],
+    },
+    GradientPreset {
+        name: "Sepia",
+        colors: &[(0x857664, 14.14), (0x5b4421, 60.35)],
+    },
+    GradientPreset {
+        name: "Blurple Twilight",
+        colors: &[(0x2c3fe7, 11.18), (0x261d83, 64.54)],
+    },
+];
+
+/// `heading-sm/semibold` block used above the Default Themes swatches.
+fn appearance_subheading(ui: &mut Ui, width: f32, text: &str) {
+    let p = ui.painter().clone();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+    p.text(
+        Pos2::new(rect.left(), rect.top() + 11.0),
+        Align2::LEFT_CENTER,
+        text,
+        FontId::proportional(16.0),
+        theme::palette().text_default,
+    );
+}
+
+fn selected_swatch_overlay(p: &egui::Painter, r: Rect) {
+    // Official `.selectionCircle`: 100% + 4px at -2px, 4px inset brand-500
+    // ring, rounded 8px.
+    let ring = r.expand(2.0);
+    p.rect_stroke(
+        ring,
+        8.0,
+        egui::Stroke::new(4.0_f32, theme::BLURPLE),
+        eframe::epaint::StrokeKind::Inside,
+    );
+    // Official `.checkmarkCircle`: top -6px, inline-end -6px; 20px circle.
+    let c = Pos2::new(r.right() - 6.0, r.top() + 6.0);
+    p.circle_filled(c, 10.0, theme::BLURPLE);
+    p.line_segment(
+        [Pos2::new(c.x - 4.5, c.y + 0.2), Pos2::new(c.x - 1.4, c.y + 3.2)],
+        egui::Stroke::new(2.0_f32, Color32::WHITE),
+    );
+    p.line_segment(
+        [Pos2::new(c.x - 1.4, c.y + 3.2), Pos2::new(c.x + 4.8, c.y - 3.0)],
+        egui::Stroke::new(2.0_f32, Color32::WHITE),
+    );
+}
+
+fn theme_swatch_fill(pref: theme::ThemePreference, system_dark: bool) -> Color32 {
+    match pref {
+        theme::ThemePreference::Light => Color32::from_rgb(0xff, 0xff, 0xff),
+        theme::ThemePreference::Ash => Color32::from_rgb(0x31, 0x33, 0x38), // primary-600
+        theme::ThemePreference::Dark => Color32::from_rgb(0x1c, 0x1d, 0x23), // plum-20
+        theme::ThemePreference::Onyx => Color32::from_rgb(0, 0, 0), // black
+        theme::ThemePreference::System => {
+            if system_dark {
+                Color32::from_rgb(0x1c, 0x1d, 0x23)
+            } else {
+                Color32::from_rgb(0xff, 0xff, 0xff)
+            }
+        }
+    }
+}
+
+fn default_theme_swatches(app: &mut AetherApp, ui: &mut Ui, width: f32) {
+    const SIZE: f32 = 48.0;
+    const GAP: f32 = 8.0;
+    appearance_subheading(ui, width, "Default Themes");
+    ui.add_space(24.0);
+
+    let prefs = theme::ThemePreference::ALL;
+    let per_row = (((width + GAP) / (SIZE + GAP)).floor() as usize).max(1);
+    let rows = prefs.len().div_ceil(per_row);
+    let total_h = rows as f32 * SIZE + rows.saturating_sub(1) as f32 * GAP;
+    let (block, _) = ui.allocate_exact_size(Vec2::new(width, total_h), Sense::hover());
+    let p = ui.painter().clone();
+    let system_dark = theme::system_prefers_dark();
+    let active = app.store.theme_preference;
+    let mut clicked_pref: Option<theme::ThemePreference> = None;
+    for (i, pref) in prefs.iter().copied().enumerate() {
+        let col = i % per_row;
+        let row = i / per_row;
+        let r = Rect::from_min_size(
+            Pos2::new(
+                block.left() + col as f32 * (SIZE + GAP),
+                block.top() + row as f32 * (SIZE + GAP),
+            ),
+            Vec2::splat(SIZE),
+        );
+        let selected = active == pref;
+        let resp = ui
+            .interact(r, Id::new(("appearance-theme-swatch", pref.as_key())), Sense::click())
+            .on_hover_cursor(if selected {
+                CursorIcon::Default
+            } else {
+                CursorIcon::PointingHand
+            });
+        // Swatch fill + official 1px inset border (`defaultThemeSelection`).
+        let fill = theme_swatch_fill(pref, system_dark);
+        p.rect_filled(r, 8.0, fill);
+        if pref == theme::ThemePreference::System {
+            let icon_col = if system_dark {
+                Color32::from_rgb(0xc5, 0xc6, 0xca)
+            } else {
+                Color32::from_rgb(0x59, 0x5a, 0x63)
+            };
+            crate::official_icons::draw_named_at(&p, "refresh", r.center(), 22.0, icon_col);
+        }
+        p.rect_stroke(
+            r,
+            8.0,
+            egui::Stroke::new(1.0_f32, theme::palette().interactive_text_default),
+            eframe::epaint::StrokeKind::Inside,
+        );
+        if selected {
+            selected_swatch_overlay(&p, r);
+        }
+        if resp.clicked() && !selected {
+            clicked_pref = Some(pref);
+        }
+        let _ = resp.on_hover_text(pref.label());
+    }
+    if let Some(pref) = clicked_pref {
+        app.apply_theme_preference(ui.ctx(), pref);
+    }
+    ui.add_space(16.0);
+}
+
+fn custom_theme_banner(app: &mut AetherApp, ui: &mut Ui, width: f32) {
+    const H: f32 = 120.0;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, H), Sense::hover());
+    let p = ui.painter().clone();
+    // UPSEL banner surface: rounded 16px purple/blurple gradient.
+    let top = Color32::from_rgb(0x45, 0x3b, 0x7a);
+    let bottom = Color32::from_rgb(0x27, 0x25, 0x3a);
+    theme::rounded_vertical_stops(&p, rect, 16.0, &[(0.0, top), (1.0, bottom)]);
+    p.rect_stroke(
+        rect,
+        16.0,
+        egui::Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        eframe::epaint::StrokeKind::Inside,
+    );
+
+    // Left illustration tile.
+    let art = Rect::from_min_size(
+        Pos2::new(rect.left() + 24.0, rect.center().y - 28.0),
+        Vec2::splat(56.0),
+    );
+    p.rect_filled(art, 14.0, Color32::from_rgb(0x59, 0x50, 0x9c));
+    crate::official_icons::draw_named_at(
+        &p,
+        "paint_palette",
+        art.center(),
+        30.0,
+        Color32::from_rgb(0xec, 0xe9, 0xff),
+    );
+
+    let title_x = art.right() + 20.0;
+    let button_label = "Try it out";
+    let bw = button_w(&p, button_label);
+    let btn = Rect::from_min_size(
+        Pos2::new(rect.right() - 24.0 - bw, rect.center().y - 16.0),
+        Vec2::new(bw, 32.0),
+    );
+    let title_w = (btn.left() - 16.0 - title_x).max(80.0);
+    p.text(
+        Pos2::new(title_x, rect.top() + 34.0),
+        Align2::LEFT_CENTER,
+        "Make your Discord look juuusst right",
+        FontId::proportional(20.0),
+        Color32::from_rgb(0xf2, 0xf3, 0xf5),
+    );
+    let desc = "Create your own custom theme to make Discord uniquely yours. Only with Nitro.";
+    let desc_color = Color32::from_rgb(0xc5, 0xc6, 0xca);
+    let galley = p.layout(
+        desc.to_string(),
+        FontId::proportional(14.0),
+        desc_color,
+        title_w,
+    );
+    p.galley(Pos2::new(title_x, rect.top() + 52.0), galley, desc_color);
+    let resp = ui
+        .interact(btn, Id::new("appearance-custom-theme-banner-btn"), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    draw_button(
+        ui.ctx(),
+        &p,
+        btn,
+        button_label,
+        ButtonKind::Brand,
+        resp.hovered(),
+        resp.is_pointer_button_down_on(),
+    );
+    if resp.clicked() {
+        info_toast(app, "Custom Themes are a Nitro feature.");
+    }
+    ui.add_space(40.0);
+}
+
+fn color_themes_section(app: &mut AetherApp, ui: &mut Ui, width: f32) {
+    // Header: title + palette icon, subtitle `body-sm/normal text-subtle`.
+    {
+        let p = ui.painter().clone();
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 22.0), Sense::hover());
+        let title = "Color Themes";
+        let font = FontId::proportional(16.0);
+        let tw = theme::measure(&p, title, font.clone()).x;
+        let color = theme::palette().text_default;
+        p.text(
+            Pos2::new(rect.left(), rect.top() + 11.0),
+            Align2::LEFT_CENTER,
+            title,
+            font,
+            color,
+        );
+        crate::official_icons::draw_named_at(
+            &p,
+            "paint_palette",
+            Pos2::new(rect.left() + tw + 10.0, rect.top() + 11.0),
+            16.0,
+            theme::palette().text_strong,
+        );
+    }
+    let subtitle = "Make Discord yours. Only with Nitro.";
+    {
+        let p = ui.painter().clone();
+        let galley = p.layout(
+            subtitle.to_string(),
+            FontId::proportional(14.0),
+            theme::palette().text_subtle,
+            width,
+        );
+        let h = galley.size().y;
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(width, h), Sense::hover());
+        p.galley(rect.min, galley, theme::palette().text_subtle);
+    }
+    ui.add_space(24.0);
+
+    const SIZE: f32 = 48.0;
+    const GAP: f32 = 8.0;
+    let item_count = 1 + GRADIENT_PRESETS.len(); // custom tile + presets
+    let per_row = (((width + GAP) / (SIZE + GAP)).floor() as usize).max(1);
+    let rows = item_count.div_ceil(per_row);
+    let total_h = rows as f32 * SIZE + rows.saturating_sub(1) as f32 * GAP;
+    let (block, _) = ui.allocate_exact_size(Vec2::new(width, total_h), Sense::hover());
+    let p = ui.painter().clone();
+    let mut clicked: Option<&'static str> = None;
+
+    for i in 0..item_count {
+        let col = i % per_row;
+        let row = i / per_row;
+        let r = Rect::from_min_size(
+            Pos2::new(
+                block.left() + col as f32 * (SIZE + GAP),
+                block.top() + row as f32 * (SIZE + GAP),
+            ),
+            Vec2::splat(SIZE),
+        );
+        let resp = ui
+            .interact(
+                r,
+                Id::new(("appearance-color-theme-swatch", i)),
+                Sense::click(),
+            )
+            .on_hover_cursor(CursorIcon::PointingHand);
+        if i == 0 {
+            // Custom theme tile: gradient border (#B473F5 -> #E292AA) + palette.
+            theme::rounded_vertical_stops(
+                &p,
+                r,
+                8.0,
+                &[
+                    (0.0, Color32::from_rgb(0xb4, 0x73, 0xf5)),
+                    (0.0, Color32::from_rgb(0xb4, 0x73, 0xf5)),
+                    (1.0, Color32::from_rgb(0xe2, 0x92, 0xaa)),
+                ],
+            );
+            let inner = r.shrink(2.0);
+            p.rect_filled(inner, 6.0, theme::palette().background_surface_high);
+            crate::official_icons::draw_named_at(
+                &p,
+                "paint_palette",
+                r.center(),
+                24.0,
+                theme::palette().text_strong,
+            );
+            if resp.clicked() {
+                clicked = Some("custom");
+            }
+            let _ = resp.on_hover_text("Custom Theme");
+        } else {
+            let preset = &GRADIENT_PRESETS[i - 1];
+            let stops: Vec<(f32, Color32)> = preset
+                .colors
+                .iter()
+                .map(|&(rgb, stop)| (stop / 100.0, theme::c(rgb)))
+                .collect();
+            theme::rounded_vertical_stops(&p, r, 8.0, &stops);
+            if resp.clicked() {
+                clicked = Some(preset.name);
+            }
+            let _ = resp.on_hover_text(preset.name);
+        }
+    }
+    if let Some(name) = clicked {
+        if name == "custom" {
+            info_toast(app, "Custom Themes are a Nitro feature.");
+        } else {
+            info_toast(app, &format!("{name} is a Nitro Color Theme."));
+        }
+    }
+    ui.add_space(40.0);
+}
+
 fn appearance_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
-    category(ui, width, "Interface", None);
+    category(ui, width, "Theme", None);
+
+    // ── Same as Device Theme ────────────────────────────────────────────────
+    let same_pref = app.store.theme_preference == theme::ThemePreference::System;
+    let mut same_as_device = same_pref;
+    if toggle_row(
+        ui,
+        width,
+        "Same as Device Theme",
+        Some("Match your device's light or dark mode."),
+        &mut same_as_device,
+        false,
+    ) {
+        let new_pref = if same_as_device {
+            theme::ThemePreference::System
+        } else if theme::system_prefers_dark() {
+            theme::ThemePreference::Dark
+        } else {
+            theme::ThemePreference::Light
+        };
+        app.apply_theme_preference(ui.ctx(), new_pref);
+    }
+
+    // ── Default Themes ──────────────────────────────────────────────────────
+    default_theme_swatches(app, ui, width);
+
+    // ── Dark sidebar (only when Light is active) ────────────────────────────
+    let resolved_base = app
+        .store
+        .theme_preference
+        .base(theme::system_prefers_dark());
+    if resolved_base == theme::ThemeBase::Light {
+        let mut dark_sidebar = app.store.dark_sidebar;
+        if toggle_row(ui, width, "Dark sidebar", None, &mut dark_sidebar, false) {
+            app.store.dark_sidebar = dark_sidebar;
+            app.save_ui_preferences();
+            let ctx = ui.ctx().clone();
+            app.refresh_theme(&ctx);
+        }
+    }
+
+    // ── Custom Themes upsell + Color Themes Nitro swatches ──────────────────
+    custom_theme_banner(app, ui, width);
+    color_themes_section(app, ui, width);
+
+    // ── Sync toggles ────────────────────────────────────────────────────────
+    let mut sync_theme = app.store.sync_theme_across_devices;
+    if toggle_row(
+        ui,
+        width,
+        "Sync theme across my devices",
+        None,
+        &mut sync_theme,
+        false,
+    ) {
+        app.store.sync_theme_across_devices = sync_theme;
+        app.save_ui_preferences();
+    }
+    let mut sync_profile = app.store.sync_profile_theme;
+    if toggle_row(
+        ui,
+        width,
+        "Apply theme to other users' profiles",
+        None,
+        &mut sync_profile,
+        false,
+    ) {
+        app.store.sync_profile_theme = sync_profile;
+        app.save_ui_preferences();
+    }
+
+    // ── Related settings: Accessibility navigator ───────────────────────────
+    let out = setting_row(
+        ui,
+        width,
+        "Accessibility",
+        Some("Change saturation of colors, enable high-contrast mode, and more."),
+        RowLeading::None,
+        &[TrailItem::IconButton(Icon::ChevronRight, "go-accessibility")],
+        true,
+    );
+    if out.clicked() || out.action() == Some("go-accessibility") {
+        app.store.settings_tab = "Accessibility".to_string();
+    }
+
+    divider(ui, width);
+
+    // ── Messages (official Appearance page category below Theme) ────────────
+    category(ui, width, "Messages", None);
     toggle_row(
         ui,
         width,
@@ -3687,33 +4331,13 @@ fn appearance_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         true,
         false,
     );
-
-    divider(ui, width);
-
-    category(ui, width, "Theme", None);
-    info_row(
-        ui,
-        width,
-        "Theme",
-        Some("Choose how Discord looks to you."),
-        &[TrailItem::TextColored("Dark", TEXT_SUBTLE)],
-    );
-    toggle_mock(
-        ui,
-        width,
-        "appearance-sync-theme",
-        "Sync with computer settings",
-        Some("Automatically match Discord's theme to your operating system appearance."),
-        false,
-        false,
-    );
     let out = setting_row(
         ui,
         width,
         "Message Display",
         Some("Cozy keeps avatars beside each message group; Compact removes the extra spacing."),
         RowLeading::None,
-        &[TrailItem::TextColored("Cozy", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Cozy", TEXT_SUBTLE())],
         true,
     );
     if out.clicked() {
@@ -3751,7 +4375,7 @@ fn voice_video_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         ui,
         width,
         "Voice activity detects your voice automatically when you speak. Push-to-talk only transmits while you hold your Push-to-Talk key.",
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     toggle_mock(
         ui,
@@ -3777,7 +4401,7 @@ fn voice_video_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Input Sensitivity",
         Some("Automatically determine how sensitive your microphone is."),
         RowLeading::None,
-        &[TrailItem::TextColored("Automatic", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Automatic", TEXT_SUBTLE())],
         false,
     );
     let _ = out;
@@ -3852,7 +4476,7 @@ fn notifications_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         ui,
         width,
         "Unread messages appear as a small pill on each server icon, and mentions show a red badge with the number of unread pings. Muted servers only show a subtle dot when they have unread mentions.",
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     toggle_mock(
         ui,
@@ -3889,7 +4513,7 @@ fn messaging_permissions_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Direct Messages",
         Some("Everyone can send you a Direct Message. Messages from people you don't know go to Message Requests."),
         RowLeading::None,
-        &[TrailItem::TextColored("Everyone", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Everyone", TEXT_SUBTLE())],
         true,
     );
     if out.clicked() {
@@ -3901,7 +4525,7 @@ fn messaging_permissions_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Message Requests",
         Some("People you don't share a server with can send you a message request. Requests from friends of friends are delivered directly."),
         RowLeading::None,
-        &[TrailItem::TextColored("On", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("On", TEXT_SUBTLE())],
         true,
     );
     if out.clicked() {
@@ -3913,7 +4537,7 @@ fn messaging_permissions_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Server Messages",
         Some("Choose who can send you Direct Messages from servers you're in."),
         RowLeading::None,
-        &[TrailItem::TextColored("Everyone", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Everyone", TEXT_SUBTLE())],
         true,
     );
     if out.clicked() {
@@ -4024,14 +4648,14 @@ fn server_boost_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Boost Level",
         Some("Servers reach new levels as members boost them."),
-        &[TrailItem::TextColored("0 / 2", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("0 / 2", TEXT_SUBTLE())],
     );
     info_row(
         ui,
         width,
         "Your Boosts",
         Some("Boosts you've applied to servers appear here."),
-        &[TrailItem::TextColored("0", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("0", TEXT_SUBTLE())],
     );
 }
 
@@ -4051,7 +4675,7 @@ fn subscriptions_panel(app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Subscription Credit",
         Some("Credit you can apply toward future purchases."),
-        &[TrailItem::TextColored("$0.00", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("$0.00", TEXT_SUBTLE())],
     );
 
     divider(ui, width);
@@ -4169,7 +4793,7 @@ fn accessibility_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Saturation",
         Some("Adjust how saturated colors appear in Discord."),
         RowLeading::None,
-        &[TrailItem::TextColored("100%", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("100%", TEXT_SUBTLE())],
         false,
     );
     let _ = out;
@@ -4201,7 +4825,7 @@ fn accessibility_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         "Text Size",
         Some("Scale the size of text across Discord."),
         RowLeading::None,
-        &[TrailItem::TextColored("100%", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("100%", TEXT_SUBTLE())],
         false,
     );
     let _ = out;
@@ -4242,7 +4866,7 @@ fn party_mode_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         ui,
         width,
         "When Party Mode is enabled, everyone in a voice channel sees confetti, emoji bursts and screen effects at the same time. You can turn it off at any time.",
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
 }
 
@@ -4306,7 +4930,7 @@ fn language_time_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         Some("The language used for Discord's interface."),
         RowLeading::None,
         &[
-            TrailItem::TextColored("English (US)", TEXT_SUBTLE),
+            TrailItem::TextColored("English (US)", TEXT_SUBTLE()),
             TrailItem::Button("Change", ButtonKind::Secondary, "lang-change"),
         ],
         false,
@@ -4324,7 +4948,7 @@ fn language_time_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         Some("Choose how timestamps are shown on messages and in the app."),
         RowLeading::None,
         &[
-            TrailItem::TextColored(time_text, TEXT_SUBTLE),
+            TrailItem::TextColored(time_text, TEXT_SUBTLE()),
             TrailItem::Button("Change", ButtonKind::Secondary, "time-change"),
         ],
         false,
@@ -4337,7 +4961,7 @@ fn language_time_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Time Zone",
         Some("Timestamps are automatically shown in your local time zone."),
-        &[TrailItem::TextColored("Automatic", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Automatic", TEXT_SUBTLE())],
     );
 }
 
@@ -4417,7 +5041,7 @@ fn activity_privacy_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Aether",
         Some("Playing"),
-        &[TrailItem::TextColored("Active", TEXT_POSITIVE)],
+        &[TrailItem::TextColored("Active", TEXT_POSITIVE())],
     );
 }
 
@@ -4453,14 +5077,14 @@ fn clips_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Clip Resolution",
         Some("Choose the resolution clips are captured at."),
-        &[TrailItem::TextColored("Source", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Source", TEXT_SUBTLE())],
     );
     info_row(
         ui,
         width,
         "Clip Length",
         Some("Choose how long each clip is."),
-        &[TrailItem::TextColored("30 seconds", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("30 seconds", TEXT_SUBTLE())],
     );
 }
 
@@ -4495,14 +5119,14 @@ fn game_overlay_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "Overlay Notification Position",
         Some("Where notifications appear on screen."),
-        &[TrailItem::TextColored("Top Left", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Top Left", TEXT_SUBTLE())],
     );
     info_row(
         ui,
         width,
         "Overlay Keybind",
         Some("Show or hide the overlay while in game."),
-        &[TrailItem::TextColored("Shift + `", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("Shift + `", TEXT_SUBTLE())],
     );
 }
 
@@ -4575,7 +5199,7 @@ fn developer_panel(_app: &mut AetherApp, ui: &mut Ui, width: f32) {
         width,
         "API Base URL",
         Some("The Discord API endpoint Aether is configured to use."),
-        &[TrailItem::TextColored("discord.com/api/v10", TEXT_SUBTLE)],
+        &[TrailItem::TextColored("discord.com/api/v10", TEXT_SUBTLE())],
     );
 }
 
@@ -4611,12 +5235,12 @@ fn modal_text_field(
         Align2::LEFT_CENTER,
         label,
         FontId::proportional(14.0),
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
     let rect = Rect::from_min_size(Pos2::new(x, y + 20.0), Vec2::new(w, 40.0));
     let id = Id::new(("account-modal-field", salt));
     let focused = ui.memory(|m| m.has_focus(id));
-    theme::round_rect(&p, rect, 8.0, INPUT_BG);
+    theme::round_rect(&p, rect, 8.0, INPUT_BG());
     if focused {
         p.rect_stroke(
             rect,
@@ -4628,7 +5252,7 @@ fn modal_text_field(
         p.rect_stroke(
             rect,
             8.0,
-            egui::Stroke::new(1.0_f32, INPUT_BORDER),
+            egui::Stroke::new(1.0_f32, INPUT_BORDER()),
             eframe::epaint::StrokeKind::Inside,
         );
     }
@@ -4644,8 +5268,8 @@ fn modal_text_field(
             .margin(Vec2::ZERO)
             .password(password)
             .font(FontId::proportional(16.0))
-            .text_color(TEXT_DEFAULT)
-            .hint_text(egui::RichText::new(placeholder).color(TEXT_MUTED))
+            .text_color(TEXT_DEFAULT())
+            .hint_text(egui::RichText::new(placeholder).color(TEXT_MUTED()))
             .desired_width(inner.width()),
     );
 }
@@ -4669,13 +5293,13 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
         AccountModalKind::Username => (
             "Change your username".into(),
             Some("Enter a new username and your existing password.".into()),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             None,
         ),
         AccountModalKind::Password => (
             "Update your password".into(),
             Some("Enter your current password and a new password.".into()),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             None,
         ),
         AccountModalKind::Email => match email_step {
@@ -4685,38 +5309,38 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
                     "We'll need to verify your old email address, {}, in order to change it. Lost access to your email? Please contact your email provider to regain access.",
                     me.email.as_deref().unwrap_or("your email")
                 )),
-                TEXT_SUBTLE,
+                TEXT_SUBTLE(),
                 None,
             ),
             EmailFlowStep::Code => (
                 "Enter code".into(),
                 Some("Check your email: we sent you a verification code. Enter it here to verify you're really you.".into()),
-                TEXT_SUBTLE,
+                TEXT_SUBTLE(),
                 None,
             ),
             EmailFlowStep::NewEmail => (
                 "Enter an email address".into(),
                 Some("Enter a new email address and your existing password.".into()),
-                TEXT_SUBTLE,
+                TEXT_SUBTLE(),
                 None,
             ),
         },
         AccountModalKind::Disable => (
             "Disable account".into(),
             None,
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             Some("Are you sure that you want to disable your account? This will immediately log you out and make your account inaccessible to anyone.".into()),
         ),
         AccountModalKind::Delete => (
             "Delete account".into(),
             None,
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             Some("Are you sure that you want to delete your account? This will immediately log you out of your account and you will not be able to log in again.".into()),
         ),
         AccountModalKind::Harvest => (
             "Submit Data Request".into(),
             Some("Select the data that you'd like to be included in your data package below. You can learn more about each of these selections here. Note that some selections, like Messages, may delay the delivery of your package, and it may take us up to 30 days to collect your data. We will send you an email to the address you registered with when the package is ready.".into()),
-            TEXT_SUBTLE,
+            TEXT_SUBTLE(),
             None,
         ),
         AccountModalKind::None => return,
@@ -4735,7 +5359,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
     let warn_font = FontId::proportional(14.0);
     let warn_galley = warning
         .as_ref()
-        .map(|w| p.layout(w.clone(), warn_font.clone(), TEXT_DESTRUCTIVE, content_w - 40.0));
+        .map(|w| p.layout(w.clone(), warn_font.clone(), TEXT_DESTRUCTIVE(), content_w - 40.0));
     let warn_h = warn_galley
         .as_ref()
         .map(|g| g.size().y + 20.0)
@@ -4826,11 +5450,11 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
         }
         .as_shape(card, 12.0),
     );
-    theme::round_rect(&p, card, 12.0, CONTENT_BG);
+    theme::round_rect(&p, card, 12.0, CONTENT_BG());
     p.rect_stroke(
         card,
         12.0,
-        egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+        egui::Stroke::new(1.0_f32, BORDER_SUBTLE()),
         eframe::epaint::StrokeKind::Inside,
     );
 
@@ -4841,7 +5465,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
         Align2::LEFT_CENTER,
         &title,
         FontId::proportional(24.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     y += 32.0;
     if let Some(g) = sub_galley {
@@ -4854,21 +5478,21 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
 
     if let Some(g) = warn_galley {
         let box_rect = Rect::from_min_size(Pos2::new(cx, y), Vec2::new(content_w, warn_h));
-        theme::round_rect(&p, box_rect, 8.0, CRITICAL_HOVER);
+        theme::round_rect(&p, box_rect, 8.0, CRITICAL_HOVER());
         // Warning icon: circle with exclamation.
         let ic = Pos2::new(box_rect.left() + 18.0, box_rect.top() + warn_h / 2.0);
-        p.circle_stroke(ic, 9.0, egui::Stroke::new(1.8_f32, TEXT_DESTRUCTIVE));
+        p.circle_stroke(ic, 9.0, egui::Stroke::new(1.8_f32, TEXT_DESTRUCTIVE()));
         p.text(
             ic,
             Align2::CENTER_CENTER,
             "!",
             FontId::proportional(13.0),
-            TEXT_DESTRUCTIVE,
+            TEXT_DESTRUCTIVE(),
         );
         p.galley(
             Pos2::new(box_rect.left() + 34.0, box_rect.top() + 10.0),
             g,
-            TEXT_DESTRUCTIVE,
+            TEXT_DESTRUCTIVE(),
         );
         y += warn_h + 16.0;
     }
@@ -4929,7 +5553,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
             Align2::LEFT_CENTER,
             link,
             font,
-            if resp.hovered() { TEXT_STRONG } else { TEXT_LINK },
+            if resp.hovered() { TEXT_STRONG() } else { TEXT_LINK() },
         );
         if resp.clicked() && !state.modal.busy {
             resend_clicked = true;
@@ -4946,7 +5570,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
                 .interact(row, Id::new(("harvest-option", i)), Sense::click())
                 .on_hover_cursor(CursorIcon::PointingHand);
             if resp.hovered() {
-                theme::round_rect(&p, row, 6.0, HOVER_BG);
+                theme::round_rect(&p, row, 6.0, HOVER_BG());
             }
             let cb = Rect::from_center_size(
                 Pos2::new(row.left() + 12.0, row.center().y),
@@ -4957,14 +5581,14 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
                 &p,
                 cb,
                 4.0,
-                if checked { BLURPLE } else { INPUT_BG },
+                if checked { BLURPLE } else { INPUT_BG() },
             );
             p.rect_stroke(
                 cb,
                 4.0,
                 egui::Stroke::new(
                     1.0_f32,
-                    if checked { BLURPLE } else { INPUT_BORDER },
+                    if checked { BLURPLE } else { INPUT_BORDER() },
                 ),
                 eframe::epaint::StrokeKind::Inside,
             );
@@ -4982,7 +5606,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
                 Align2::LEFT_CENTER,
                 *label,
                 FontId::proportional(16.0),
-                TEXT_DEFAULT,
+                TEXT_DEFAULT(),
             );
             if resp.clicked() {
                 harvest_toggled = Some(i);
@@ -5004,9 +5628,9 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
             err,
             FontId::proportional(14.0),
             if kind == AccountModalKind::Harvest {
-                TEXT_DESTRUCTIVE
+                TEXT_DESTRUCTIVE()
             } else {
-                TEXT_DESTRUCTIVE
+                TEXT_DESTRUCTIVE()
             },
         );
     }
@@ -5055,6 +5679,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
             .interact(cancel_rect, Id::new("account-modal-cancel"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         draw_button(
+            ui.ctx(),
             &p,
             cancel_rect,
             cancel_label,
@@ -5066,13 +5691,14 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
             cancel = true;
         }
     } else {
-        draw_button(&p, cancel_rect, cancel_label, ButtonKind::Secondary, false, false);
+        draw_button(ui.ctx(), &p, cancel_rect, cancel_label, ButtonKind::Secondary, false, false);
     }
     if !state.modal.busy && primary_allowed {
         let resp = ui
             .interact(primary_rect, Id::new("account-modal-primary"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand);
         draw_button(
+            ui.ctx(),
             &p,
             primary_rect,
             primary_label,
@@ -5085,6 +5711,7 @@ fn account_modal(ui: &mut Ui, screen: Rect, app: &mut AetherApp, state: &mut Set
         }
     } else {
         draw_button(
+            ui.ctx(),
             &p,
             primary_rect,
             if state.modal.busy { "Working..." } else { primary_label },
@@ -5304,7 +5931,7 @@ fn logout_dialog(ui: &mut Ui, screen: Rect) -> DialogAction {
     let sub_galley = p.layout(
         sub.to_string(),
         sub_font.clone(),
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
         card_w - 48.0,
     );
     let sub_h = sub_galley.size().y;
@@ -5315,11 +5942,11 @@ fn logout_dialog(ui: &mut Ui, screen: Rect) -> DialogAction {
     let back = ui.interact(screen, Id::new("settings-logout-backdrop"), Sense::click());
     p.rect_filled(screen, 0.0, Color32::from_rgba_premultiplied(0, 0, 0, 160));
 
-    theme::round_rect(&p, card, 12.0, CONTENT_BG);
+    theme::round_rect(&p, card, 12.0, CONTENT_BG());
     p.rect_stroke(
         card,
         12.0,
-        egui::Stroke::new(1.0_f32, BORDER_SUBTLE),
+        egui::Stroke::new(1.0_f32, BORDER_SUBTLE()),
         eframe::epaint::StrokeKind::Inside,
     );
 
@@ -5328,12 +5955,12 @@ fn logout_dialog(ui: &mut Ui, screen: Rect) -> DialogAction {
         Align2::LEFT_CENTER,
         "Log Out",
         FontId::proportional(24.0),
-        TEXT_STRONG,
+        TEXT_STRONG(),
     );
     p.galley(
         Pos2::new(card.left() + 24.0, card.top() + 24.0 + title_h + 8.0),
         sub_galley,
-        TEXT_SUBTLE,
+        TEXT_SUBTLE(),
     );
 
     let btn_y = card.bottom() - 24.0 - 16.0;
@@ -5357,6 +5984,7 @@ fn logout_dialog(ui: &mut Ui, screen: Rect) -> DialogAction {
         .interact(cancel_rect, Id::new("settings-logout-cancel"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     draw_button(
+        ui.ctx(),
         &p,
         cancel_rect,
         "Cancel",
@@ -5371,6 +5999,7 @@ fn logout_dialog(ui: &mut Ui, screen: Rect) -> DialogAction {
         .interact(logout_rect, Id::new("settings-logout-confirm"), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand);
     draw_button(
+        ui.ctx(),
         &p,
         logout_rect,
         "Log Out",

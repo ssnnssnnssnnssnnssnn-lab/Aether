@@ -428,6 +428,51 @@ impl RestClient {
         })
     }
 
+    /// The account's Discord server order. Official `SortedGuildStore` reads
+    /// `PreloadedUserSettings.guild_folders` (`GET /users/@me/settings-proto/1`,
+    /// field 14): folders in display order flattened to their `guild_ids`,
+    /// ignoring guilds in folders that no longer exist. Falls back to the
+    /// legacy `/users/@me/settings` `guild_folders` JSON when needed.
+    pub async fn guild_order(&self) -> Result<Vec<u64>, String> {
+        if let Ok(v) = self.get_json("/users/@me/settings-proto/1").await {
+            if let Some(encoded) = v.get("settings").and_then(Value::as_str) {
+                if let Ok(order) = parse_guild_order_proto_b64(encoded) {
+                    if !order.is_empty() {
+                        return Ok(order);
+                    }
+                }
+            }
+        }
+        let v = self.get_json("/users/@me/settings").await?;
+        let mut order = Vec::new();
+        if let Some(folders) = v.get("guild_folders").and_then(Value::as_array) {
+            for folder in folders {
+                if let Some(ids) = folder.get("guild_ids").and_then(Value::as_array) {
+                    for id in ids {
+                        if let Some(gid) = id
+                            .as_str()
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .or_else(|| id.as_u64())
+                        {
+                            order.push(gid);
+                        }
+                    }
+                }
+            }
+        }
+        Ok(order)
+    }
+
+    /// Most-used reaction emojis from Discord's `FrecencyUserSettings`
+    /// (`GET /users/@me/settings-proto/2`, `emoji_reaction_frecency` field 13).
+    pub async fn reaction_frecency(&self) -> Result<Vec<(String, f64, u32)>, String> {
+        let v = self.get_json("/users/@me/settings-proto/2").await?;
+        let Some(encoded) = v.get("settings").and_then(Value::as_str) else {
+            return Ok(Vec::new());
+        };
+        parse_reaction_frecency_proto_b64(encoded)
+    }
+
     /// Redeem an emailed recovery link and set a new password entirely inside
     /// Aether:
     /// - `https://discord.com/reset#token=...` → `POST /auth/reset`
@@ -1602,6 +1647,279 @@ pub fn parse_reset_link(input: &str) -> Result<(ResetLinkKind, String), String> 
     Ok((kind, token))
 }
 
+fn proto_varint(data: &[u8], i: &mut usize) -> Option<u64> {
+    let mut out = 0u64;
+    let mut shift = 0u32;
+    while *i < data.len() && shift < 70 {
+        let b = data[*i];
+        *i += 1;
+        out |= ((b & 0x7f) as u64) << shift;
+        if b & 0x80 == 0 {
+            return Some(out);
+        }
+        shift += 7;
+    }
+    None
+}
+
+fn proto_skip(data: &[u8], i: &mut usize, wire: u8) -> Option<()> {
+    match wire {
+        0 => {
+            proto_varint(data, i)?;
+        }
+        1 => {
+            *i = i.checked_add(8)?;
+        }
+        2 => {
+            let len = proto_varint(data, i)? as usize;
+            *i = i.checked_add(len)?;
+        }
+        5 => {
+            *i = i.checked_add(4)?;
+        }
+        _ => return None,
+    }
+    (*i <= data.len()).then_some(())
+}
+
+fn proto_len_slice<'a>(data: &'a [u8], i: &mut usize) -> Option<&'a [u8]> {
+    let len = proto_varint(data, i)? as usize;
+    let end = i.checked_add(len)?;
+    let slice = data.get(*i..end)?;
+    *i = end;
+    Some(slice)
+}
+
+fn parse_proto_guild_folder(data: &[u8]) -> Option<Vec<u64>> {
+    let mut i = 0usize;
+    let mut ids = Vec::new();
+    while i < data.len() {
+        let tag = proto_varint(data, &mut i)?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        if field == 1 && wire == 2 {
+            let packed = proto_len_slice(data, &mut i)?;
+            if packed.len() % 8 != 0 {
+                return None;
+            }
+            for chunk in packed.chunks_exact(8) {
+                ids.push(u64::from_le_bytes(chunk.try_into().ok()?));
+            }
+        } else if field == 1 && wire == 1 {
+            let end = i.checked_add(8)?;
+            let slice = data.get(i..end)?;
+            ids.push(u64::from_le_bytes(slice.try_into().ok()?));
+            i = end;
+        } else {
+            proto_skip(data, &mut i, wire)?;
+        }
+    }
+    Some(ids)
+}
+
+fn parse_proto_guild_folders(data: &[u8]) -> Option<Vec<u64>> {
+    let mut i = 0usize;
+    let mut folders: Vec<Vec<u64>> = Vec::new();
+    let mut positions: Vec<u64> = Vec::new();
+    while i < data.len() {
+        let tag = proto_varint(data, &mut i)?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        match (field, wire) {
+            (1, 2) => {
+                let folder = proto_len_slice(data, &mut i)?;
+                folders.push(parse_proto_guild_folder(folder)?);
+            }
+            (2, 2) => {
+                let packed = proto_len_slice(data, &mut i)?;
+                if packed.len() % 8 != 0 {
+                    return None;
+                }
+                for chunk in packed.chunks_exact(8) {
+                    positions.push(u64::from_le_bytes(chunk.try_into().ok()?));
+                }
+            }
+            (2, 1) => {
+                let end = i.checked_add(8)?;
+                let slice = data.get(i..end)?;
+                positions.push(u64::from_le_bytes(slice.try_into().ok()?));
+                i = end;
+            }
+            _ => proto_skip(data, &mut i, wire)?,
+        }
+    }
+    let mut order = Vec::new();
+    if !folders.is_empty() {
+        for folder in folders {
+            order.extend(folder);
+        }
+    } else {
+        order.extend(positions);
+    }
+    Some(order)
+}
+
+/// Decode `settings` from `GET /users/@me/settings-proto/1` and pull the
+/// `guild_folders` field (14) guild ids in display order.
+pub fn parse_guild_order_proto_b64(encoded: &str) -> Result<Vec<u64>, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(encoded))
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(encoded))
+        .map_err(|e| format!("bad settings-proto base64: {e}"))?;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let tag = proto_varint(&bytes, &mut i).ok_or("truncated settings proto tag")?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        if field == 14 && wire == 2 {
+            let data = proto_len_slice(&bytes, &mut i).ok_or("truncated guild_folders field")?;
+            return parse_proto_guild_folders(data).ok_or_else(|| "bad guild_folders proto".into());
+        }
+        proto_skip(&bytes, &mut i, wire).ok_or("bad settings proto field")?;
+    }
+    Ok(Vec::new())
+}
+
+/// Decode `settings` from `GET /users/@me/settings-proto/2` and pull the
+/// `emoji_reaction_frecency` field (13), returning `(emoji key, score, uses)`.
+pub fn parse_reaction_frecency_proto_b64(
+    encoded: &str,
+) -> Result<Vec<(String, f64, u32)>, String> {
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(encoded))
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(encoded))
+        .map_err(|e| format!("bad settings-proto base64: {e}"))?;
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        let tag = proto_varint(&bytes, &mut i).ok_or("truncated settings proto tag")?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        if field == 13 && wire == 2 {
+            let data = proto_len_slice(&bytes, &mut i).ok_or("truncated frecency field")?;
+            out = parse_proto_emoji_frecency(data).ok_or("bad emoji_reaction_frecency proto")?;
+        } else {
+            proto_skip(&bytes, &mut i, wire).ok_or("bad settings proto field")?;
+        }
+    }
+    out.sort_by(|a, b| {
+        b.1.partial_cmp(&a.1)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    Ok(out)
+}
+
+fn parse_proto_emoji_frecency(data: &[u8]) -> Option<Vec<(String, f64, u32)>> {
+    let mut i = 0usize;
+    let mut out = Vec::new();
+    while i < data.len() {
+        let tag = proto_varint(data, &mut i)?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        if field == 1 && wire == 2 {
+            let entry = proto_len_slice(data, &mut i)?;
+            if let Some(item) = parse_proto_frecency_entry(entry) {
+                out.push(item);
+            }
+        } else {
+            proto_skip(data, &mut i, wire)?;
+        }
+    }
+    Some(out)
+}
+
+fn parse_proto_frecency_entry(data: &[u8]) -> Option<(String, f64, u32)> {
+    let mut i = 0usize;
+    let mut key = String::new();
+    let mut score = 0.0_f64;
+    let mut uses = 0u32;
+    while i < data.len() {
+        let tag = proto_varint(data, &mut i)?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        if field == 1 && wire == 2 {
+            let key_bytes = proto_len_slice(data, &mut i)?;
+            key = String::from_utf8_lossy(key_bytes).into_owned();
+        } else if field == 2 && wire == 2 {
+            let item = proto_len_slice(data, &mut i)?;
+            let (item_score, item_uses) = parse_proto_frecency_item(item)?;
+            score = item_score;
+            uses = item_uses;
+        } else {
+            proto_skip(data, &mut i, wire)?;
+        }
+    }
+    if key.is_empty() {
+        return None;
+    }
+    Some((key, score, uses))
+}
+
+fn parse_proto_frecency_item(data: &[u8]) -> Option<(f64, u32)> {
+    let mut i = 0usize;
+    let mut total_uses = 0u32;
+    let mut frecency = 0.0_f64;
+    let mut score = 0.0_f64;
+    while i < data.len() {
+        let tag = proto_varint(data, &mut i)?;
+        let field = tag >> 3;
+        let wire = (tag & 7) as u8;
+        match (field, wire) {
+            (1, 0) => {
+                total_uses = proto_varint(data, &mut i).unwrap_or(0) as u32;
+            }
+            (3 | 4, 5) => {
+                let end = i.checked_add(4)?;
+                let bytes: [u8; 4] = data.get(i..end)?.try_into().ok()?;
+                i = end;
+                let v = f32::from_le_bytes(bytes) as f64;
+                if field == 3 {
+                    frecency = v;
+                } else {
+                    score = v;
+                }
+            }
+            (3 | 4, 1) => {
+                let end = i.checked_add(8)?;
+                let bytes: [u8; 8] = data.get(i..end)?.try_into().ok()?;
+                i = end;
+                let v = f64::from_le_bytes(bytes);
+                if field == 3 {
+                    frecency = v;
+                } else {
+                    score = v;
+                }
+            }
+            (3 | 4, 0) => {
+                let v = proto_varint(data, &mut i)?;
+                let v = if v > i32::MAX as u64 && v <= u32::MAX as u64 {
+                    (v as u32 as i32) as f64
+                } else {
+                    v as f64
+                };
+                if field == 3 {
+                    frecency = v;
+                } else {
+                    score = v;
+                }
+            }
+            _ => proto_skip(data, &mut i, wire)?,
+        }
+    }
+    let effective = if score > 0.0 {
+        score
+    } else if frecency > 0.0 {
+        frecency
+    } else {
+        total_uses as f64
+    };
+    Some((effective, total_uses))
+}
+
 fn percent_decode(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1689,6 +2007,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parse_reaction_frecency_reads_field_13() {
+        use base64::Engine as _;
+        // field 13 (wire 2) -> EmojiFrecency { field 1 map entry {
+        //   field 1 key "laughing", field 2 item { field 1 uses=4, field 4 f32 score=800 } } }
+        fn varint(mut v: u64, out: &mut Vec<u8>) {
+            loop {
+                if v < 0x80 {
+                    out.push(v as u8);
+                    break;
+                }
+                out.push(((v & 0x7f) as u8) | 0x80);
+                v >>= 7;
+            }
+        }
+        fn msg(tag: u64, body: &[u8], out: &mut Vec<u8>) {
+            varint(tag << 3 | 2, out);
+            varint(body.len() as u64, out);
+            out.extend_from_slice(body);
+        }
+        let mut item = Vec::new();
+        varint(1 << 3 | 0, &mut item);
+        varint(4, &mut item);
+        varint(4 << 3 | 5, &mut item);
+        item.extend_from_slice(&800.0f32.to_le_bytes());
+        let mut entry = Vec::new();
+        msg(1, b"laughing", &mut entry);
+        msg(2, &item, &mut entry);
+        let mut frec = Vec::new();
+        msg(1, &entry, &mut frec);
+        let mut settings = Vec::new();
+        msg(13, &frec, &mut settings);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&settings);
+        let parsed = parse_reaction_frecency_proto_b64(&encoded).unwrap();
+        assert_eq!(parsed, vec![("laughing".to_string(), 800.0, 4)]);
+    }
+
+    #[test]
     fn parse_reset_links_extracts_tokens_and_kind() {
         let (k, t) = parse_reset_link("https://discord.com/reset#token=abc.def.ghi").unwrap();
         assert_eq!(k, ResetLinkKind::PasswordReset);
@@ -1761,6 +2116,45 @@ mod tests {
             &json!({"message": "oops"}),
         );
         assert_eq!(msg, "oops");
+    }
+
+    #[test]
+    fn parse_guild_order_proto_flattens_folders_in_display_order() {
+        // PreloadedUserSettings field 14 (GuildFolders):
+        // folders -> field 1 repeated GuildFolder { guild_ids: packed fixed64 }
+        let mut folder_a = Vec::new();
+        folder_a.extend_from_slice(&[0x0a, 16]);
+        folder_a.extend_from_slice(&111u64.to_le_bytes());
+        folder_a.extend_from_slice(&222u64.to_le_bytes());
+        let mut folder_b = Vec::new();
+        folder_b.extend_from_slice(&[0x0a, 8]);
+        folder_b.extend_from_slice(&333u64.to_le_bytes());
+        let mut folders = Vec::new();
+        folders.push(0x0a);
+        folders.push(folder_a.len() as u8);
+        folders.extend_from_slice(&folder_a);
+        folders.push(0x0a);
+        folders.push(folder_b.len() as u8);
+        folders.extend_from_slice(&folder_b);
+        // Some unrelated top-level field 1 (inbox) before field 14.
+        let mut proto = vec![0x0a, 0x02, 0x08, 0x01];
+        proto.push(0x72); // field 14, wire type 2
+        proto.push(folders.len() as u8);
+        proto.extend_from_slice(&folders);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&proto);
+        assert_eq!(parse_guild_order_proto_b64(&encoded).unwrap(), vec![111, 222, 333]);
+    }
+
+    #[test]
+    fn parse_guild_order_proto_uses_positions_when_no_folders() {
+        // No folders: GuildFolders field 2 guild_positions packed fixed64.
+        let mut inner = vec![0x12, 16];
+        inner.extend_from_slice(&44u64.to_le_bytes());
+        inner.extend_from_slice(&55u64.to_le_bytes());
+        let mut proto = vec![0x72, inner.len() as u8];
+        proto.extend_from_slice(&inner);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&proto);
+        assert_eq!(parse_guild_order_proto_b64(&encoded).unwrap(), vec![44, 55]);
     }
 
     #[test]

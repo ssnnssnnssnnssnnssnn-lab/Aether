@@ -43,7 +43,7 @@ fn collect(app: &AetherApp, query: &str) -> Vec<Entry> {
     if let Some(g) = app.store.selected_guild {
         guild_order.push(g);
     }
-    for gid in app.store.guilds.keys().copied() {
+    for gid in app.store.ordered_guild_ids() {
         if !guild_order.contains(&gid) {
             guild_order.push(gid);
         }
@@ -103,14 +103,17 @@ fn collect(app: &AetherApp, query: &str) -> Vec<Entry> {
     }
 
     // Servers.
-    for (gid, guild) in app.store.guilds.iter() {
+    for gid in app.store.ordered_guild_ids() {
+        let Some(guild) = app.store.guilds.get(&gid) else {
+            continue;
+        };
         push(
             &mut entries,
             &guild.name,
             Entry {
                 title: guild.name.clone(),
                 subtitle: "Server".into(),
-                kind: QuickKind::Guild(*gid),
+                kind: QuickKind::Guild(gid),
             },
         );
     }
@@ -185,10 +188,10 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     .id(Id::new("quick-switcher-input"))
                     .hint_text(
                         egui::RichText::new("Where would you like to go?")
-                            .color(theme::TEXT_FAINT),
+                            .color(theme::TEXT_FAINT()),
                     )
                     .font(egui::FontId::proportional(16.0))
-                    .text_color(theme::TEXT_BRIGHT)
+                    .text_color(theme::TEXT_BRIGHT())
                     .frame(false),
             );
             if resp.changed() {
@@ -199,7 +202,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Pos2::new(card.left() + 10.0, card.top() + 58.0),
                     Pos2::new(card.right() - 10.0, card.top() + 58.0),
                 ],
-                egui::Stroke::new(1.0, theme::DIVIDER),
+                egui::Stroke::new(1.0, theme::DIVIDER()),
             );
 
             if entries.is_empty() {
@@ -208,7 +211,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::CENTER_CENTER,
                     "No matches",
                     egui::FontId::proportional(13.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
             }
 
@@ -222,7 +225,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 let rresp = rresp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let is_sel = i == selected;
                 if is_sel {
-                    theme::round_rect(&painter, r, 6.0, theme::CHANNEL_ACTIVE);
+                    theme::round_rect(&painter, r, 6.0, theme::CHANNEL_ACTIVE());
                 } else if rresp.hovered() {
                     theme::round_rect(&painter, r, 6.0, theme::rgba(0xffffff, 8));
                 }
@@ -242,7 +245,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                             &painter,
                             if voice { Icon::Speaker } else { Icon::Hash },
                             ic.shrink(3.0),
-                            theme::TEXT_FAINT,
+                            theme::TEXT_FAINT(),
                             1.8,
                         );
                     }
@@ -260,7 +263,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                 &app.textures,
                                 &user,
                                 Some(app.store.indicator_of(user.id)),
-                                theme::CHANNEL_ACTIVE,
+                                theme::CHANNEL_ACTIVE(),
                             );
                         }
                     }
@@ -287,7 +290,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_CENTER,
                     &entry.title,
                     14.5,
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                     (r.width() - 190.0).max(80.0),
                 );
                 painter.text(
@@ -295,7 +298,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::RIGHT_CENTER,
                     &entry.subtitle,
                     egui::FontId::proportional(11.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 if rresp.clicked() || (is_sel && enter) {
                     activate = Some(i);

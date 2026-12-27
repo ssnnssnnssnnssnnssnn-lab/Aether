@@ -26,9 +26,9 @@ use crate::theme;
 const CONNECTING_WEBP: &[u8] = include_bytes!("../../assets/splash/connecting.webp");
 
 /// Official `--account-grey`.
-const BG: Color32 = theme::c(0x282b30);
+const BG: Color32 = theme::raw(0x282b30);
 /// Official `--grey-3`, used for both progress fills.
-const PROGRESS_FILL: Color32 = theme::c(0x737f8d);
+const PROGRESS_FILL: Color32 = theme::raw(0x737f8d);
 /// `rgba(255, 255, 255, 0.1)` progress track.
 const PROGRESS_TRACK: Color32 = Color32::from_rgba_premultiplied(26, 26, 26, 26);
 

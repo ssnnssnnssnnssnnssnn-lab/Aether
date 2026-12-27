@@ -263,6 +263,18 @@ pub struct MentionEntry {
     pub message: Message,
 }
 
+/// One entry of Discord's official `emoji_reaction_frecency` map.
+#[derive(Clone, Debug, Default)]
+pub struct ReactionFrecencyEntry {
+    /// Official map key: unicode emoji shortcode name (e.g. `laughing`, `100`)
+    /// or the custom emoji id.
+    pub key: String,
+    /// Computed frecency score (higher = more frequently / recently used).
+    pub score: f64,
+    /// Total recorded uses (fallback ordering when no score is present).
+    pub uses: u32,
+}
+
 pub struct Store {
     pub mode: Mode,
     pub demo: bool,
@@ -273,6 +285,8 @@ pub struct Store {
     pub login: LoginUi,
 
     pub guilds: IndexMap<u64, Guild>,
+    /// Personal server order from Discord's guild_folders settings (flattened).
+    pub guild_order: Vec<u64>,
     pub guild_channels: HashMap<u64, Vec<u64>>,
     pub channels: HashMap<u64, Channel>,
     pub dms: Vec<u64>,
@@ -296,6 +310,17 @@ pub struct Store {
     pub dm_profile_visible: bool,
     /// User Settings → Notifications: suppress non-error toasts.
     pub suppress_toasts: bool,
+    /// User Settings → Appearance: selected base/theme preference.
+    pub theme_preference: crate::theme::ThemePreference,
+    /// User Settings → Appearance: dark sidebar while using the Light theme.
+    pub dark_sidebar: bool,
+    /// User Settings → Appearance: Sync theme across my devices.
+    pub sync_theme_across_devices: bool,
+    /// User Settings → Appearance: Apply theme to other users' profiles.
+    pub sync_profile_theme: bool,
+    /// Discord `emoji_reaction_frecency` (most-used reaction emojis, highest
+    /// score first). Populated from settings-proto/2 and local reaction use.
+    pub reaction_frecency: Vec<ReactionFrecencyEntry>,
     /// User Settings → Voice & Video (percent, 0–100).
     pub input_volume: f32,
     pub output_volume: f32,
@@ -406,6 +431,7 @@ impl Default for Store {
             gateway: GatewayState::Disconnected,
             login: LoginUi::default(),
             guilds: IndexMap::new(),
+            guild_order: Vec::new(),
             guild_channels: HashMap::new(),
             channels: HashMap::new(),
             dms: Vec::new(),
@@ -423,6 +449,11 @@ impl Default for Store {
             members_visible: true,
             dm_profile_visible: true,
             suppress_toasts: false,
+            theme_preference: crate::theme::ThemePreference::Ash,
+            dark_sidebar: false,
+            sync_theme_across_devices: true,
+            sync_profile_theme: false,
+            reaction_frecency: Vec::new(),
             input_volume: 100.0,
             output_volume: 100.0,
             search_query: String::new(),
@@ -493,6 +524,129 @@ impl Default for Store {
 pub struct ChannelGroup {
     pub category: Option<Channel>,
     pub channels: Vec<Channel>,
+}
+
+impl Store {
+    /// Guild ids in the user's personal Discord server order, followed by any
+    /// guilds Discord returned without a folder entry (READY order).
+    /// Record a reaction action by the current user in the reaction frecency
+    /// list. `key` is the reaction key (`unicode` or `name:id`); unicode
+    /// emojis are stored under their canonical shortcode name like official
+    /// Discord's `emoji_reaction_frecency` map.
+    pub fn track_reaction_usage(&mut self, key: &str) {
+        let map_key = if let Some(e) = crate::assets::emoji_for_unicode(key) {
+            e.names
+                .first()
+                .cloned()
+                .unwrap_or_else(|| key.to_string())
+        } else if let Some((_, id)) = key.split_once(':') {
+            id.to_string()
+        } else if key.chars().all(|c| c.is_ascii_digit()) && key.len() >= 15 {
+            key.to_string()
+        } else {
+            key.to_string()
+        };
+        if map_key.is_empty() {
+            return;
+        }
+        if let Some(pos) = self
+            .reaction_frecency
+            .iter()
+            .position(|e| e.key == map_key)
+        {
+            let mut entry = self.reaction_frecency.remove(pos);
+            entry.score += 100.0;
+            entry.uses = entry.uses.saturating_add(1);
+            self.reaction_frecency.insert(0, entry);
+        } else {
+            self.reaction_frecency.insert(
+                0,
+                ReactionFrecencyEntry {
+                    key: map_key,
+                    score: 100.0,
+                    uses: 1,
+                },
+            );
+        }
+        self.reaction_frecency
+            .sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        self.reaction_frecency.truncate(100);
+    }
+
+    /// Merge remote `emoji_reaction_frecency` entries (settings-proto/2).
+    /// Existing local entries keep the larger score so pending local uses are
+    /// not lost when the remote snapshot arrives.
+    pub fn merge_reaction_frecency(&mut self, remote: Vec<ReactionFrecencyEntry>) {
+        for r in remote {
+            if r.key.is_empty() {
+                continue;
+            }
+            if let Some(existing) = self.reaction_frecency.iter_mut().find(|e| e.key == r.key) {
+                if r.score > existing.score {
+                    existing.score = r.score;
+                }
+                existing.uses = existing.uses.max(r.uses);
+            } else {
+                self.reaction_frecency.push(r);
+            }
+        }
+        self.reaction_frecency.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        self.reaction_frecency.truncate(100);
+    }
+
+    /// Official quick-reaction list: top 3 by reaction frecency, else merge
+    /// with the official fallback `100`, `laughing`, `sparkling_heart` and
+    /// dedupe before slicing to 3. Returns unicode emojis.
+    pub fn quick_reaction_emojis(&self) -> Vec<&'static str> {
+        const FALLBACK: [&str; 3] = ["100", "laughing", "sparkling_heart"];
+        let mut resolved: Vec<&'static str> = Vec::new();
+        let mut seen: std::collections::HashSet<&'static str> = std::collections::HashSet::new();
+        for entry in &self.reaction_frecency {
+            let unicode = if let Some(u) = crate::assets::shortcode_to_unicode(&entry.key) {
+                Some(u)
+            } else if let Some(e) = crate::assets::emoji_for_unicode(&entry.key) {
+                Some(e.unicode.as_str())
+            } else {
+                None
+            };
+            if let Some(u) = unicode {
+                if seen.insert(u) {
+                    resolved.push(u);
+                }
+            }
+        }
+        if resolved.len() < 3 {
+            for name in FALLBACK {
+                if let Some(unicode) = crate::assets::shortcode_to_unicode(name) {
+                    if seen.insert(unicode) {
+                        resolved.push(unicode);
+                    }
+                }
+            }
+        }
+        resolved.truncate(3);
+        resolved
+    }
+
+    pub fn ordered_guild_ids(&self) -> Vec<u64> {
+        let mut out = Vec::with_capacity(self.guilds.len());
+        let mut seen = HashSet::new();
+        for &gid in &self.guild_order {
+            if self.guilds.contains_key(&gid) && seen.insert(gid) {
+                out.push(gid);
+            }
+        }
+        for &gid in self.guilds.keys() {
+            if seen.insert(gid) {
+                out.push(gid);
+            }
+        }
+        out
+    }
 }
 
 impl Store {
@@ -1113,7 +1267,7 @@ impl Store {
                 }
             }
         }
-        theme::TEXT_BRIGHT
+        theme::TEXT_BRIGHT()
     }
 
     pub fn resolve_mention_user(&self, id: u64) -> Option<String> {
@@ -1697,6 +1851,34 @@ pub fn qr_event_into_login(ui: &mut LoginUi, ev: &QrEvent) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_reactions_use_most_used_and_fallback() {
+        let mut s = Store::default();
+        // Fresh account: official fallback 100, laughing, sparkling_heart.
+        let fb = s.quick_reaction_emojis();
+        assert_eq!(fb.len(), 3);
+        assert_eq!(fb[0], crate::assets::shortcode_to_unicode("100").unwrap());
+        assert_eq!(fb[1], crate::assets::shortcode_to_unicode("laughing").unwrap());
+        assert_eq!(fb[2], crate::assets::shortcode_to_unicode("sparkling_heart").unwrap());
+
+        // One frequent reaction merges with the fallback (deduped, capped at 3).
+        let eyes = crate::assets::shortcode_to_unicode("eyes").unwrap();
+        s.track_reaction_usage(eyes);
+        let q = s.quick_reaction_emojis();
+        assert_eq!(q[0], eyes);
+        assert_eq!(q.len(), 3);
+        assert!(!q.contains(&crate::assets::shortcode_to_unicode("sparkling_heart").unwrap()));
+
+        // Three distinct most-used reactions replace the fallback entirely.
+        let thumbsup = crate::assets::shortcode_to_unicode("thumbsup").unwrap();
+        let tada = crate::assets::shortcode_to_unicode("tada").unwrap();
+        s.track_reaction_usage(thumbsup);
+        s.track_reaction_usage(thumbsup);
+        s.track_reaction_usage(tada);
+        let q = s.quick_reaction_emojis();
+        assert_eq!(q, vec![thumbsup, tada, eyes]);
+    }
 
     #[test]
     fn member_role_sections_group_by_highest_hoisted_role() {
@@ -2409,11 +2591,30 @@ mod tests {
             ],
         );
         // DMs / group DMs: always plain bright white.
-        assert_eq!(s.message_color_for(None, 10), theme::TEXT_BRIGHT);
-        assert_eq!(s.message_color_for(None, 11), theme::TEXT_BRIGHT);
+        assert_eq!(s.message_color_for(None, 10), theme::TEXT_BRIGHT());
+        assert_eq!(s.message_color_for(None, 11), theme::TEXT_BRIGHT());
         // Guild: role color when present, default white otherwise.
         assert_eq!(s.message_color_for(Some(1), 10), egui::Color32::from_rgb(0xf2, 0x3f, 0x43));
-        assert_eq!(s.message_color_for(Some(1), 11), theme::TEXT_BRIGHT);
+        assert_eq!(s.message_color_for(Some(1), 11), theme::TEXT_BRIGHT());
+    }
+
+    #[test]
+    fn ordered_guild_ids_follow_personal_folder_order_then_remaining() {
+        let mut s = Store::default();
+        for id in [10u64, 20, 30, 40] {
+            s.guilds.insert(
+                id,
+                Guild {
+                    id,
+                    name: format!("g{id}"),
+                    ..Default::default()
+                },
+            );
+        }
+        // Folder order lists 30, then 10 + 20; 40 has no folder entry and is
+        // appended in READY order after the folder entries.
+        s.guild_order = vec![30, 999, 10, 20];
+        assert_eq!(s.ordered_guild_ids(), vec![30, 10, 20, 40]);
     }
 
     #[test]

@@ -26,7 +26,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         Some(_) => header_guild(app, ui, header),
         None => header_home(app, ui, header),
     }
-    theme::hdivider(ui.painter(), header.bottom(), 0.0, W, theme::c(0x26272b));
+    theme::hdivider(ui.painter(), header.bottom(), 0.0, W, theme::sidebar_border_subtle());
 
     // Scrollable body — stop above the floating user panel card so channel and
     // DM rows never render underneath it.
@@ -57,33 +57,33 @@ fn header_guild(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::LEFT_CENTER,
         name,
         egui::FontId::proportional(15.5),
-        theme::TEXT_BRIGHT,
+        theme::sidebar_text_bright(),
     );
     // chevron (dropdown affordance)
     let chev = Rect::from_center_size(
         Pos2::new(rect.right() - 16.0, rect.center().y),
         Vec2::splat(16.0),
     );
-    draw(ui.painter(), Icon::ChevronDown, chev, theme::TEXT_MUTED, 2.0);
-    theme::hdivider(ui.painter(), rect.bottom() - 0.5, 8.0, W - 8.0, theme::DIVIDER);
+    draw(ui.painter(), Icon::ChevronDown, chev, theme::sidebar_text_muted(), 2.0);
+    theme::hdivider(ui.painter(), rect.bottom() - 0.5, 8.0, W - 8.0, theme::DIVIDER());
 }
 
 fn header_home(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
     // Official `.guildSidebarHeader`: 49px tall, padding var(--space-xs)
     // var(--space-md) = 10px vertical / 20px horizontal in the cozy density.
     let inner = rect.shrink2(Vec2::new(20.0, 10.0));
-    theme::round_rect(ui.painter(), inner, 8.0, theme::INPUT_BG);
+    theme::round_rect(ui.painter(), inner, 8.0, theme::INPUT_BG());
     let icon_r = Rect::from_min_size(
         Pos2::new(inner.left() + 8.0, inner.center().y - 8.0),
         Vec2::splat(16.0),
     );
-    draw(ui.painter(), Icon::Search, icon_r, theme::TEXT_FAINT, 1.8);
+    draw(ui.painter(), Icon::Search, icon_r, theme::sidebar_text_faint(), 1.8);
     ui.painter().text(
         Pos2::new(inner.left() + 32.0, inner.center().y),
         Align2::LEFT_CENTER,
         "Find or start a conversation",
         egui::FontId::proportional(13.0),
-        theme::TEXT_FAINT,
+        theme::sidebar_text_faint(),
     );
     let _ = app;
 }
@@ -109,13 +109,13 @@ fn guild_channels(app: &mut AetherApp, ui: &mut egui::Ui, guild_id: u64) {
                 Pos2::new(rect.left() + 10.0, rect.center().y),
                 Vec2::splat(14.0),
             );
-            draw(ui.painter(), if open { Icon::ChevronDown } else { Icon::ChevronRight }, chev, theme::TEXT_MUTED, 2.0);
+            draw(ui.painter(), if open { Icon::ChevronDown } else { Icon::ChevronRight }, chev, theme::sidebar_text_muted(), 2.0);
             ui.painter().text(
                 Pos2::new(rect.left() + 22.0, rect.center().y),
                 Align2::LEFT_CENTER,
                 cat.name.to_uppercase(),
                 egui::FontId::proportional(11.0),
-                theme::TEXT_MUTED,
+                theme::sidebar_text_muted(),
             );
             if !open {
                 continue;
@@ -143,8 +143,8 @@ fn channel_row(app: &mut AetherApp, ui: &mut egui::Ui, channel_id: u64) {
         ROW_H,
         8.0,
         active,
-        theme::CHANNEL_HOVER,
-        theme::CHANNEL_ACTIVE,
+        theme::CHANNEL_HOVER(),
+        theme::CHANNEL_ACTIVE(),
     );
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
 
@@ -162,7 +162,7 @@ fn channel_row(app: &mut AetherApp, ui: &mut egui::Ui, channel_id: u64) {
             ui.painter(),
             Rect::from_min_size(Pos2::new(2.0, inner.center().y - 4.0), Vec2::new(3.0, 8.0)),
             1.5,
-            Color32::WHITE,
+            theme::sidebar_text_bright(),
         );
     }
 
@@ -173,8 +173,8 @@ fn channel_row(app: &mut AetherApp, ui: &mut egui::Ui, channel_id: u64) {
     // Unread / mentioned channels read as bright white in the sidebar, like
     // Discord; read channels stay muted.
     let highlighted = active || unread || mentioned;
-    let text_color = if highlighted { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED };
-    let icon_color = if highlighted { theme::TEXT_BRIGHT } else { theme::TEXT_FAINT };
+    let text_color = if highlighted { theme::sidebar_text_bright() } else { theme::sidebar_text_muted() };
+    let icon_color = if highlighted { theme::sidebar_text_bright() } else { theme::sidebar_text_faint() };
     draw(
         ui.painter(),
         if ch.is_voice() { Icon::Speaker } else { Icon::Hash },
@@ -236,8 +236,8 @@ fn thread_row(app: &mut AetherApp, ui: &mut egui::Ui, thread_id: u64) {
         28.0,
         8.0,
         active,
-        theme::CHANNEL_HOVER,
-        theme::CHANNEL_ACTIVE,
+        theme::CHANNEL_HOVER(),
+        theme::CHANNEL_ACTIVE(),
     );
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let unread = app.store.unread_channels.contains(&thread_id);
@@ -252,7 +252,7 @@ fn thread_row(app: &mut AetherApp, ui: &mut egui::Ui, thread_id: u64) {
             ui.painter(),
             Rect::from_min_size(Pos2::new(2.0, inner.center().y - 4.0), Vec2::new(3.0, 8.0)),
             1.5,
-            Color32::WHITE,
+            theme::sidebar_text_bright(),
         );
     }
     let icon_r = Rect::from_min_size(
@@ -260,8 +260,8 @@ fn thread_row(app: &mut AetherApp, ui: &mut egui::Ui, thread_id: u64) {
         Vec2::splat(16.0),
     );
     let highlighted = active || unread || mentions > 0;
-    let text_color = if highlighted { theme::TEXT_BRIGHT } else { theme::TEXT_MUTED };
-    let icon_color = if highlighted { theme::TEXT_BRIGHT } else { theme::TEXT_FAINT };
+    let text_color = if highlighted { theme::sidebar_text_bright() } else { theme::sidebar_text_muted() };
+    let icon_color = if highlighted { theme::sidebar_text_bright() } else { theme::sidebar_text_faint() };
     draw(ui.painter(), Icon::Threads, icon_r, icon_color, 1.8);
     let max_w = (inner.right() - 30.0 - (inner.left() + 54.0)).max(20.0);
     theme::text_fit(
@@ -297,15 +297,15 @@ fn thread_row(app: &mut AetherApp, ui: &mut egui::Ui, thread_id: u64) {
 fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
     // Friends row
-    let (inner, resp) = theme::clickable_row(ui, 42.0, 8.0, false, theme::CHANNEL_HOVER, theme::CHANNEL_ACTIVE);
+    let (inner, resp) = theme::clickable_row(ui, 42.0, 8.0, false, theme::CHANNEL_HOVER(), theme::CHANNEL_ACTIVE());
     let icon_r = Rect::from_center_size(Pos2::new(inner.left() + 22.0, inner.center().y), Vec2::splat(20.0));
-    draw(ui.painter(), Icon::Users, icon_r, theme::TEXT_MUTED, 2.0);
+    draw(ui.painter(), Icon::Users, icon_r, theme::sidebar_text_muted(), 2.0);
     ui.painter().text(
         Pos2::new(inner.left() + 44.0, inner.center().y),
         Align2::LEFT_CENTER,
         "Friends",
         egui::FontId::proportional(15.0),
-        theme::TEXT_MUTED,
+        theme::sidebar_text_muted(),
     );
     if resp.clicked() {
         app.store.selected_channel = None;
@@ -314,15 +314,15 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
         (Icon::Named("nitro_wheel"), "Nitro"),
         (Icon::Named("shop"), "Shop"),
     ] {
-        let (inner, resp) = theme::clickable_row(ui, 42.0, 8.0, false, theme::CHANNEL_HOVER, theme::CHANNEL_ACTIVE);
+        let (inner, resp) = theme::clickable_row(ui, 42.0, 8.0, false, theme::CHANNEL_HOVER(), theme::CHANNEL_ACTIVE());
         let icon_r = Rect::from_center_size(Pos2::new(inner.left() + 22.0, inner.center().y), Vec2::splat(20.0));
-        draw(ui.painter(), icon, icon_r, theme::TEXT_MUTED, 2.0);
+        draw(ui.painter(), icon, icon_r, theme::sidebar_text_muted(), 2.0);
         ui.painter().text(
             Pos2::new(inner.left() + 44.0, inner.center().y),
             Align2::LEFT_CENTER,
             label,
             egui::FontId::proportional(15.0),
-            theme::TEXT_MUTED,
+            theme::sidebar_text_muted(),
         );
         if resp.clicked() {
             app.store.push_toast(aether_net::ToastKind::Info, format!("{label} isn't part of this build"));
@@ -331,14 +331,14 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
     let div_y = ui.cursor().min.y;
-    theme::hdivider(ui.painter(), div_y, 8.0, W - 8.0, theme::DIVIDER);
+    theme::hdivider(ui.painter(), div_y, 8.0, W - 8.0, theme::DIVIDER());
     ui.add_space(12.0);
     ui.painter().text(
         Pos2::new(ui.min_rect().left() + 16.0, ui.cursor().min.y + 8.0),
         Align2::LEFT_CENTER,
         "Direct Messages",
         egui::FontId::proportional(12.0),
-        theme::TEXT_MUTED,
+        theme::sidebar_text_muted(),
     );
     let plus_rect = Rect::from_center_size(
         Pos2::new(ui.min_rect().left() + W - 24.0, ui.cursor().min.y + 8.0),
@@ -347,9 +347,9 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
     let plus_resp = ui.interact(plus_rect, Id::new("dm-create-group"), Sense::click());
     let plus_resp = plus_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if plus_resp.hovered() {
-        theme::round_rect(ui.painter(), plus_rect, 4.0, theme::c(0x35373c));
+        theme::round_rect(ui.painter(), plus_rect, 4.0, theme::sidebar_hover_bg());
     }
-    draw(ui.painter(), Icon::Plus, plus_rect.shrink(5.0), theme::TEXT_MUTED, 1.8);
+    draw(ui.painter(), Icon::Plus, plus_rect.shrink(5.0), theme::sidebar_text_muted(), 1.8);
     if plus_resp.clicked() {
         app.store.push_toast(
             aether_net::ToastKind::Info,
@@ -374,15 +374,15 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
                 .filter(|s| !s.trim().is_empty())
         };
         let row_h = if subtitle.is_some() { 48.0 } else { 42.0 };
-        let (inner, resp) = theme::clickable_row(ui, row_h, 8.0, active, theme::CHANNEL_HOVER, theme::CHANNEL_ACTIVE);
+        let (inner, resp) = theme::clickable_row(ui, row_h, 8.0, active, theme::CHANNEL_HOVER(), theme::CHANNEL_ACTIVE());
         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
         let av = Rect::from_min_size(Pos2::new(inner.left() + 4.0, inner.center().y - 16.0), Vec2::splat(32.0));
         let row_bg = if active {
-            theme::CHANNEL_ACTIVE
+            theme::CHANNEL_ACTIVE()
         } else if resp.hovered() {
-            theme::CHANNEL_HOVER
+            theme::CHANNEL_HOVER()
         } else {
-            theme::CHANNEL_BG
+            theme::CHANNEL_BG()
         };
         if is_group {
             // Official group DM icon: custom icon / default tile when fewer
@@ -417,7 +417,7 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
         let text_left = inner.left() + 46.0;
         let max_w = (inner.right() - 10.0 - text_left).max(40.0);
         // DM names are always plain bright white, like the official client.
-        let name_color = theme::TEXT_BRIGHT;
+        let name_color = theme::sidebar_text_bright();
         let display = dm.display_name();
         let name_styles = if is_group {
             None
@@ -445,7 +445,7 @@ fn dm_list(app: &mut AetherApp, ui: &mut egui::Ui) {
                 Align2::LEFT_CENTER,
                 &sub,
                 11.5,
-                if active { theme::TEXT_MUTED } else { theme::TEXT_FAINT },
+                if active { theme::sidebar_text_muted() } else { theme::sidebar_text_faint() },
                 max_w,
             );
         } else {

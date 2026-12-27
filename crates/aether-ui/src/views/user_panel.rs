@@ -37,12 +37,27 @@ pub const CARD_H: f32 = 58.0;
 pub const RESERVED_BOTTOM: f32 = PANEL_SPACING + CARD_H + 8.0;
 
 // Official dark-theme tokens (web build 698700 CSS custom properties).
-const CARD_BG: Color32 = theme::c(0x36373e); // --background-base-low (neutral-66)
-const HOVER_ROW_BG: Color32 = theme::c(0x46474e); // #36373e + 16% #97979f
-const TEXT_TITLE: Color32 = Color32::WHITE; // --text-strong (neutral-1)
-const TEXT_SUBTEXT: Color32 = theme::c(0xc5c6ca); // --text-subtle (neutral-16)
-const ICON_SUBTLE: Color32 = theme::c(0xc5c6ca); // --icon-subtle (neutral-16)
-const VOICE_MUTED: Color32 = theme::c(0xda3e44); // ICON_VOICE_MUTED = RED_NEW_46
+#[allow(non_snake_case)]
+fn CARD_BG() -> Color32 {
+    theme::sidebar_card_bg()
+} // --background-base-low (neutral-66)
+#[allow(non_snake_case)]
+fn HOVER_ROW_BG() -> Color32 {
+    theme::sidebar_hover_bg()
+} // #36373e + 16% #97979f
+#[allow(non_snake_case)]
+fn TEXT_TITLE() -> Color32 {
+    theme::sidebar_text_bright()
+} // --text-strong (neutral-1)
+#[allow(non_snake_case)]
+fn TEXT_SUBTEXT() -> Color32 {
+    theme::sidebar_interactive_text_default()
+} // --text-subtle (neutral-16)
+#[allow(non_snake_case)]
+fn ICON_SUBTLE() -> Color32 {
+    theme::sidebar_interactive_text_default()
+} // --icon-subtle (neutral-16)
+const VOICE_MUTED: Color32 = theme::raw(0xda3e44); // ICON_VOICE_MUTED = RED_NEW_46
 
 const RADIUS_8: egui::CornerRadius = egui::CornerRadius { nw: 8, ne: 8, sw: 8, se: 8 };
 const RADIUS_LEFT_8: egui::CornerRadius = egui::CornerRadius { nw: 8, ne: 0, sw: 8, se: 0 };
@@ -112,7 +127,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             p.add(egui::Shape::Rect(egui::epaint::RectShape::filled(
                 card,
                 card_radius,
-                CARD_BG,
+                CARD_BG(),
             )));
             p.rect_stroke(
                 card,
@@ -178,10 +193,18 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             );
 
             // ── Account row: hover tint, avatar, display name, subtext ───
+            // Official `.accountPopoutButtonWrapper`: background-color .2s ease.
+            let ctx = ui.ctx().clone();
             let row_hover = wrap_resp.hovered();
-            let avatar_bg = if row_hover { HOVER_ROW_BG } else { CARD_BG };
-            if row_hover {
-                theme::round_rect(&p, wrap, 4.0, HOVER_ROW_BG);
+            let avatar_bg = theme::animate_color(
+                ui.ctx(),
+                wrap_resp.id.with("hover-bg"),
+                if row_hover { HOVER_ROW_BG() } else { CARD_BG() },
+                200.0,
+                theme::Easing::Ease,
+            );
+            if avatar_bg != CARD_BG() {
+                theme::round_rect(&p, wrap, 4.0, avatar_bg);
             }
             avatar(
                 &p,
@@ -199,7 +222,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 &me.display_name(),
                 16.0,
-                TEXT_TITLE,
+                TEXT_TITLE(),
                 name_max_w,
             );
             // Status line: custom status / activity when present, otherwise
@@ -215,7 +238,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 &subtext,
                 12.0,
-                TEXT_SUBTEXT,
+                TEXT_SUBTEXT(),
                 name_max_w,
             );
 
@@ -225,9 +248,10 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             let red_glow = theme::rgba(0xd22d39, 31); // 12% opacity-red-12
             let red_glow_hover = theme::rgba(0xd22d39, 61); // 24% opacity-red-24
 
-            // Microphone group (32 + 1px gap + 16 chevron).
+            // Microphone group (32 + 1px gap + 16 chevron). Official
+            // `.button_Y-8oZW` transitions background-color .2s ease.
             let m_group_hover = mute_resp.hovered() || mute_chev_resp.hovered();
-            let (m_main_bg, m_chev_bg) = if muted {
+            let (m_main_target, m_chev_target) = if muted {
                 (
                     if mute_resp.hovered() { red_glow_hover } else { red_glow },
                     if mute_chev_resp.hovered() { red_glow_hover } else { red_glow },
@@ -250,28 +274,44 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     },
                 )
             };
+            let m_main_bg = theme::animate_color(
+                &ctx,
+                mute_resp.id.with("fill"),
+                m_main_target,
+                200.0,
+                theme::Easing::Ease,
+            );
+            let m_chev_bg = theme::animate_color(
+                &ctx,
+                mute_chev_resp.id.with("fill"),
+                m_chev_target,
+                200.0,
+                theme::Easing::Ease,
+            );
             fill_round(&p, mute_btn, RADIUS_LEFT_8, m_main_bg);
             fill_round(&p, mute_chev, RADIUS_RIGHT_8, m_chev_bg);
             let m_icon_col = if muted {
                 VOICE_MUTED
             } else if mute_resp.hovered() {
-                Color32::WHITE
+                theme::sidebar_interactive_text_hover()
             } else {
-                ICON_SUBTLE
+                ICON_SUBTLE()
             };
             let m_chev_col = if muted {
                 VOICE_MUTED
             } else if mute_chev_resp.hovered() {
-                Color32::WHITE
+                theme::sidebar_interactive_text_hover()
             } else {
-                ICON_SUBTLE
+                ICON_SUBTLE()
             };
-            draw(
+            crate::hover_anim::draw(
+                &ctx,
                 &p,
-                if muted { Icon::MicOff } else { Icon::Mic },
+                crate::hover_anim::AnimatedIcon::Mic { muted },
+                mute_resp.id,
                 Rect::from_center_size(mute_btn.center(), Vec2::splat(20.0)),
                 m_icon_col,
-                1.8,
+                mute_resp.hovered(),
             );
             draw(
                 &p,
@@ -283,7 +323,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
 
             // Headphones group.
             let d_group_hover = deaf_resp.hovered() || deaf_chev_resp.hovered();
-            let (d_main_bg, d_chev_bg) = if deafened {
+            let (d_main_target, d_chev_target) = if deafened {
                 (
                     if deaf_resp.hovered() { red_glow_hover } else { red_glow },
                     if deaf_chev_resp.hovered() { red_glow_hover } else { red_glow },
@@ -306,28 +346,44 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     },
                 )
             };
+            let d_main_bg = theme::animate_color(
+                &ctx,
+                deaf_resp.id.with("fill"),
+                d_main_target,
+                200.0,
+                theme::Easing::Ease,
+            );
+            let d_chev_bg = theme::animate_color(
+                &ctx,
+                deaf_chev_resp.id.with("fill"),
+                d_chev_target,
+                200.0,
+                theme::Easing::Ease,
+            );
             fill_round(&p, deaf_btn, RADIUS_LEFT_8, d_main_bg);
             fill_round(&p, deaf_chev, RADIUS_RIGHT_8, d_chev_bg);
             let d_icon_col = if deafened {
                 VOICE_MUTED
             } else if deaf_resp.hovered() {
-                Color32::WHITE
+                theme::sidebar_interactive_text_hover()
             } else {
-                ICON_SUBTLE
+                ICON_SUBTLE()
             };
             let d_chev_col = if deafened {
                 VOICE_MUTED
             } else if deaf_chev_resp.hovered() {
-                Color32::WHITE
+                theme::sidebar_interactive_text_hover()
             } else {
-                ICON_SUBTLE
+                ICON_SUBTLE()
             };
-            draw(
+            crate::hover_anim::draw(
+                &ctx,
                 &p,
-                if deafened { Icon::HeadphonesOff } else { Icon::Headphones },
+                crate::hover_anim::AnimatedIcon::Deafen { deafened },
+                deaf_resp.id,
                 Rect::from_center_size(deaf_btn.center(), Vec2::splat(20.0)),
                 d_icon_col,
-                1.8,
+                deaf_resp.hovered(),
             );
             draw(
                 &p,
@@ -337,15 +393,27 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 2.0,
             );
 
-            // Settings gear (32x32, radius 8).
+            // Settings gear (32x32, radius 8): background-color .2s ease.
             let g_hover = gear_resp.hovered();
-            fill_round(&p, gear_btn, RADIUS_8, if g_hover { gray_hover } else { Color32::TRANSPARENT });
-            draw(
+            let g_bg = theme::animate_color(
+                &ctx,
+                gear_resp.id.with("fill"),
+                if g_hover { gray_hover } else { Color32::TRANSPARENT },
+                200.0,
+                theme::Easing::Ease,
+            );
+            fill_round(&p, gear_btn, RADIUS_8, g_bg);
+            // Official user-panel settings Lottie hook (`module 505312.w` ->
+            // chunk 271694): hovering plays the `all` marker (gear rotates
+            // 180deg over 66 frames @ 60fps), leaving resets to frame 0.
+            crate::hover_anim::draw(
+                &ctx,
                 &p,
-                Icon::Gear,
+                crate::hover_anim::AnimatedIcon::Settings,
+                gear_resp.id,
                 Rect::from_center_size(gear_btn.center(), Vec2::splat(20.0)),
-                if g_hover { Color32::WHITE } else { ICON_SUBTLE },
-                1.8,
+                if g_hover { theme::sidebar_interactive_text_hover() } else { ICON_SUBTLE() },
+                g_hover,
             );
 
             // Tooltips (official labels reflect the action / menu).
@@ -417,7 +485,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
 /// Shared dark floating menu surface used by the audio device menus and the
 /// account status submenu.
 pub fn draw_menu_panel(p: &egui::Painter, panel: Rect) {
-    theme::round_rect(p, panel, 8.0, theme::c(0x232428));
+    theme::round_rect(p, panel, 8.0, theme::sidebar_secondary_bg());
     p.rect_stroke(
         panel,
         8.0,
@@ -439,10 +507,21 @@ pub fn menu_row(
         .interact(row, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let hovered = resp.hovered();
-    if hovered {
-        theme::round_rect(ui.painter(), row, 8.0, theme::rgba(0x97979f, 31));
+    let bg = theme::animate_color(
+        ui.ctx(),
+        resp.id.with("hover-bg"),
+        if hovered {
+            theme::rgba(0x97979f, 31)
+        } else {
+            Color32::TRANSPARENT
+        },
+        150.0,
+        theme::Easing::EaseOut,
+    );
+    if bg.a() > 0 {
+        theme::round_rect(ui.painter(), row, 8.0, bg);
     }
-    let fg = if hovered { Color32::WHITE } else { default_color };
+    let fg = if hovered { theme::sidebar_interactive_text_hover() } else { default_color };
     let icon_rect = Rect::from_center_size(
         Pos2::new(row.left() + 8.0 + 8.0, row.center().y),
         Vec2::splat(16.0),

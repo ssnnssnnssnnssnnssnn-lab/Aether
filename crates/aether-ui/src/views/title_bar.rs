@@ -16,7 +16,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
     let maximized = ctx.input(|i| i.viewport().maximized).unwrap_or(false);
     egui::TopBottomPanel::top("discord-title-bar")
         .exact_height(H)
-        .frame(egui::Frame::default().fill(theme::GUILD_BG))
+        .frame(egui::Frame::default().fill(theme::GUILD_BG()))
         .show(ctx, |ui| {
             let rect = ui.max_rect();
             let cy = rect.center().y;
@@ -86,7 +86,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                                 Align2::CENTER_CENTER,
                                 g.initials(),
                                 egui::FontId::proportional(9.5),
-                                theme::TEXT_BRIGHT,
+                                theme::TEXT_BRIGHT(),
                             );
                         }
                     }
@@ -96,7 +96,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                         ui.painter(),
                         Icon::Discord,
                         icon_rect,
-                        theme::TEXT_BRIGHT,
+                        theme::TEXT_BRIGHT(),
                         1.5,
                     );
                 }
@@ -106,7 +106,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 &title,
                 title_font,
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
 
             // ── Back / forward ──────────────────────────────────────────
@@ -121,15 +121,26 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             {
                 let resp = ui.interact(r, Id::new(id), Sense::click());
                 let hovered = resp.hovered() && enabled;
-                if hovered {
-                    theme::round_rect(ui.painter(), r, 6.0, theme::c(0x2b2d31));
+                let bg = theme::animate_color(
+                    ui.ctx(),
+                    resp.id.with("hover-bg"),
+                    if hovered {
+                        theme::c(0x2b2d31)
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                    150.0,
+                    theme::Easing::EaseOut,
+                );
+                if bg.a() > 0 {
+                    theme::round_rect(ui.painter(), r, 6.0, bg);
                 }
                 let color = if !enabled {
                     theme::c(0x4e5058)
                 } else if hovered {
-                    theme::TEXT_BRIGHT
+                    theme::TEXT_BRIGHT()
                 } else {
-                    theme::TEXT_MUTED
+                    theme::TEXT_MUTED()
                 };
                 crate::official_icons::draw_named(
                     ui.painter(),
@@ -161,10 +172,27 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             ] {
                 let resp = ui.interact(r, Id::new(id), Sense::click());
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                if resp.hovered() {
-                    theme::round_rect(ui.painter(), r, 6.0, theme::c(0x2b2d31));
+                let bg = theme::animate_color(
+                    ui.ctx(),
+                    resp.id.with("hover-bg"),
+                    if resp.hovered() {
+                        theme::c(0x2b2d31)
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                    150.0,
+                    theme::Easing::EaseOut,
+                );
+                if bg.a() > 0 {
+                    theme::round_rect(ui.painter(), r, 6.0, bg);
                 }
-                draw(ui.painter(), icon, r.shrink(8.0), theme::TEXT_NORMAL, 1.6);
+                draw(
+                    ui.painter(),
+                    icon,
+                    r.shrink(8.0),
+                    theme::TEXT_NORMAL(),
+                    1.6,
+                );
                 let resp = resp.on_hover_text(tip);
                 if resp.clicked() {
                     match id {
@@ -188,14 +216,25 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 (close_r, "win-close", 2u8),
             ] {
                 let resp = ui.interact(r, Id::new(id), Sense::click());
-                if resp.hovered() {
-                    let fill = if kind == 2 { theme::c(0xe81123) } else { theme::c(0x2b2d31) };
+                let target = if resp.hovered() {
+                    if kind == 2 { theme::c(0xe81123) } else { theme::c(0x2b2d31) }
+                } else {
+                    Color32::TRANSPARENT
+                };
+                let fill = theme::animate_color(
+                    ui.ctx(),
+                    resp.id.with("hover-bg"),
+                    target,
+                    120.0,
+                    theme::Easing::EaseOut,
+                );
+                if fill.a() > 0 {
                     ui.painter().rect_filled(r, 0.0, fill);
                 }
                 let fg = if kind == 2 && resp.hovered() {
                     Color32::WHITE
                 } else {
-                    theme::TEXT_NORMAL
+                    theme::TEXT_NORMAL()
                 };
                 let c = r.center();
                 match kind {

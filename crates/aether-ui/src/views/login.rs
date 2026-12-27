@@ -21,7 +21,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
     }
 
     egui::CentralPanel::default()
-        .frame(egui::Frame::default().fill(theme::GUILD_BG))
+        .frame(egui::Frame::default().fill(theme::GUILD_BG()))
         .show(ctx, |ui| {
             let screen = ui.available_rect_before_wrap();
             let p = ui.painter();
@@ -75,7 +75,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 ui.painter(),
                 Icon::Key,
                 Rect::from_center_size(Pos2::new(passkey.left() + 22.0, passkey.center().y), Vec2::splat(18.0)),
-                if passkey_busy { theme::TEXT_FAINT } else { theme::TEXT_NORMAL },
+                if passkey_busy { theme::TEXT_FAINT() } else { theme::TEXT_NORMAL() },
                 1.8,
             );
             ui.painter().text(
@@ -83,7 +83,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Sign in with a Passkey",
                 egui::FontId::proportional(13.5),
-                if passkey_busy { theme::TEXT_MUTED } else { theme::TEXT_BRIGHT },
+                if passkey_busy { theme::TEXT_MUTED() } else { theme::TEXT_BRIGHT() },
             );
             if pk_resp.clicked() && !passkey_busy {
                 app.command(aether_net::Command::PasskeyLogin);
@@ -99,7 +99,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 ui.painter(),
                 Icon::Qr,
                 Rect::from_center_size(Pos2::new(web.left() + 16.0, web.center().y), Vec2::splat(18.0)),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
                 1.8,
             );
             ui.painter().text(
@@ -107,7 +107,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Sign in with Discord's page (passkey, CAPTCHA)",
                 egui::FontId::proportional(12.0),
-                theme::TEXT_LINK,
+                theme::TEXT_LINK(),
             );
             if web_resp.clicked() {
                 app.command(aether_net::Command::OpenLoginPage);
@@ -125,7 +125,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::CENTER_CENTER,
                 "Just exploring? Open the UI with demo data →",
                 egui::FontId::proportional(12.5),
-                theme::TEXT_LINK,
+                theme::TEXT_LINK(),
             );
             if demo_resp.clicked() {
                 app.enter_demo();
@@ -137,7 +137,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
 }
 
 fn card_bg(ui: &mut egui::Ui, rect: Rect) {
-    theme::round_rect(ui.painter(), rect, 8.0, theme::LOGIN_CARD_BG);
+    theme::round_rect(ui.painter(), rect, 8.0, theme::LOGIN_CARD_BG());
 }
 
 /// The bar Aether draws above the embedded login page (like RustCord's notice
@@ -151,8 +151,8 @@ fn notice_bar(app: &mut AetherApp, ctx: &egui::Context) {
         .show(ctx, |ui| {
             let p = ui.painter();
             let width = ctx.screen_rect().width();
-            p.rect_filled(Rect::from_min_size(Pos2::new(0.0, top), Vec2::new(width, bar_h)), 0.0, theme::GUILD_BG);
-            theme::hdivider(p, top + bar_h - 0.5, 0.0, width, theme::DIVIDER);
+            p.rect_filled(Rect::from_min_size(Pos2::new(0.0, top), Vec2::new(width, bar_h)), 0.0, theme::GUILD_BG());
+            theme::hdivider(p, top + bar_h - 0.5, 0.0, width, theme::DIVIDER());
             let cy = top + bar_h / 2.0;
 
             let back = Rect::from_min_size(Pos2::new(10.0, cy - 12.0), Vec2::splat(24.0));
@@ -161,7 +161,7 @@ fn notice_bar(app: &mut AetherApp, ctx: &egui::Context) {
             if resp.hovered() {
                 theme::round_rect(p, back, 12.0, theme::c(0x3a3c42));
             }
-            draw(p, Icon::ChevronLeft, back.shrink(5.0), theme::TEXT_BRIGHT, 2.0);
+            draw(p, Icon::ChevronLeft, back.shrink(5.0), theme::TEXT_BRIGHT(), 2.0);
             if resp.clicked() {
                 app.close_login_page();
             }
@@ -171,7 +171,7 @@ fn notice_bar(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Aether",
                 egui::FontId::proportional(13.5),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             let brand_w = theme::measure(p, "Aether", egui::FontId::proportional(13.5)).x;
             theme::vdivider(
@@ -179,7 +179,7 @@ fn notice_bar(app: &mut AetherApp, ctx: &egui::Context) {
                 back.right() + 20.0 + brand_w,
                 cy - 9.0,
                 cy + 9.0,
-                theme::DIVIDER,
+                theme::DIVIDER(),
             );
             let status = app
                 .store
@@ -192,7 +192,7 @@ fn notice_bar(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 status,
                 egui::FontId::proportional(12.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
         });
 }
@@ -203,20 +203,20 @@ fn label(ui: &mut egui::Ui, pos: Pos2, text: &str) {
         Align2::LEFT_TOP,
         text.to_uppercase(),
         egui::FontId::proportional(11.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
 }
 
 fn input_box(ui: &mut egui::Ui, rect: Rect, text: &mut String, hint: &str, password: bool) -> egui::Response {
-    theme::round_rect(ui.painter(), rect, 3.0, theme::INPUT_BG);
+    theme::round_rect(ui.painter(), rect, 3.0, theme::INPUT_BG());
     let mut edit = if password {
         egui::TextEdit::singleline(text).password(true)
     } else {
         egui::TextEdit::singleline(text)
     };
     edit = edit
-        .hint_text(egui::RichText::new(hint).color(theme::TEXT_FAINT))
-        .text_color(theme::TEXT_BRIGHT)
+        .hint_text(egui::RichText::new(hint).color(theme::TEXT_FAINT()))
+        .text_color(theme::TEXT_BRIGHT())
         .frame(false)
         .font(egui::TextStyle::Body);
     ui.put(rect.shrink2(Vec2::new(12.0, 6.0)), edit)
@@ -232,7 +232,7 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::LEFT_TOP,
         "Welcome back!",
         egui::FontId::proportional(24.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     y += 34.0;
     ui.painter().text(
@@ -240,7 +240,7 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::LEFT_TOP,
         "We're so excited to see you again!",
         egui::FontId::proportional(15.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
     y += 40.0;
 
@@ -278,11 +278,11 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         "Forgot your password?",
         egui::FontId::proportional(12.5),
         if fresp.hovered() && !resetting {
-            theme::TEXT_BRIGHT
+            theme::TEXT_BRIGHT()
         } else if resetting {
-            theme::TEXT_FAINT
+            theme::TEXT_FAINT()
         } else {
-            theme::TEXT_LINK
+            theme::TEXT_LINK()
         },
     );
     // In-app recovery: paste either Discord's password-reset link or the
@@ -300,9 +300,9 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         "Use emailed link",
         egui::FontId::proportional(12.5),
         if el_resp.hovered() {
-            theme::TEXT_BRIGHT
+            theme::TEXT_BRIGHT()
         } else {
-            theme::TEXT_LINK
+            theme::TEXT_LINK()
         },
     );
     if el_resp.clicked() && !resetting {
@@ -337,7 +337,7 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             Align2::LEFT_TOP,
             "Sending password reset email...",
             egui::FontId::proportional(12.0),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
         y += 18.0;
     } else if let Some(msg) = app.store.login.reset_message.clone() {
@@ -401,7 +401,7 @@ fn form_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::LEFT_TOP,
         "Need an account? Register in the browser flow",
         egui::FontId::proportional(12.5),
-        theme::TEXT_LINK,
+        theme::TEXT_LINK(),
     );
     if nresp.clicked() {
         app.command(aether_net::Command::OpenWebLogin);
@@ -419,7 +419,7 @@ fn totp_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect, ticket: String)
         Align2::LEFT_TOP,
         "Two-factor authentication",
         egui::FontId::proportional(24.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     y += 34.0;
     ui.painter().text(
@@ -427,7 +427,7 @@ fn totp_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect, ticket: String)
         Align2::LEFT_TOP,
         "Enter the 6-digit code from your authenticator app.",
         egui::FontId::proportional(14.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
     y += 44.0;
 
@@ -470,7 +470,7 @@ fn totp_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect, ticket: String)
         Align2::LEFT_TOP,
         "← Back to login",
         egui::FontId::proportional(12.5),
-        theme::TEXT_LINK,
+        theme::TEXT_LINK(),
     );
     if bresp.clicked() {
         app.store.login.step = LoginStep::Form;
@@ -488,7 +488,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::CENTER_TOP,
         "Log in with QR code",
         egui::FontId::proportional(24.0),
-        theme::TEXT_BRIGHT,
+        theme::TEXT_BRIGHT(),
     );
     y += 40.0;
     ui.painter().text(
@@ -496,7 +496,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::CENTER_TOP,
         "Scan it with the Discord mobile app\nto log in instantly.",
         egui::FontId::proportional(13.0),
-        theme::TEXT_MUTED,
+        theme::TEXT_MUTED(),
     );
     y += 56.0;
 
@@ -511,7 +511,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             start,
             "Start QR session",
             theme::c(0x4e5058),
-            theme::TEXT_BRIGHT,
+            theme::TEXT_BRIGHT(),
             4.0,
             13.0,
         ) {
@@ -530,7 +530,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             Align2::CENTER_CENTER,
             "generating…",
             egui::FontId::proportional(12.0),
-            theme::TEXT_FAINT,
+            theme::TEXT_FAINT(),
         );
     }
 
@@ -551,7 +551,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
             Align2::CENTER_TOP,
             "Waiting for a scan…",
             egui::FontId::proportional(12.5),
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
     }
 
@@ -564,7 +564,7 @@ fn qr_card(app: &mut AetherApp, ui: &mut egui::Ui, rect: Rect) {
         Align2::CENTER_CENTER,
         "← Use email / password",
         egui::FontId::proportional(12.5),
-        theme::TEXT_LINK,
+        theme::TEXT_LINK(),
     );
     if bresp.clicked() {
         app.command(aether_net::Command::QrCancel);
@@ -621,7 +621,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
             if cresp.hovered() {
                 theme::round_rect(&p, close_rect, 4.0, theme::c(0x3a3c42));
             }
-            draw(&p, Icon::Close, close_rect.shrink(6.0), theme::TEXT_MUTED, 1.8);
+            draw(&p, Icon::Close, close_rect.shrink(6.0), theme::TEXT_MUTED(), 1.8);
             if cresp.clicked() && !login.reset_link_busy {
                 close = true;
             }
@@ -632,7 +632,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_CENTER,
                     "Two-factor authentication",
                     egui::FontId::proportional(20.0),
-                    theme::TEXT_BRIGHT,
+                    theme::TEXT_BRIGHT(),
                 );
                 let method_label = match login.reset_mfa_method.as_str() {
                     "backup" => "backup code",
@@ -644,7 +644,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_TOP,
                     format!("Enter the 6-digit code from your {method_label} to finish resetting your password."),
                     egui::FontId::proportional(13.0),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
                 label(ui, Pos2::new(x, card.top() + 110.0), "Authentication code");
                 let code_rect = Rect::from_min_size(
@@ -671,7 +671,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                             "Use an authenticator code instead"
                         },
                         egui::FontId::proportional(12.0),
-                        theme::TEXT_LINK,
+                        theme::TEXT_LINK(),
                     );
                     if tr.clicked() {
                         toggle_method = true;
@@ -737,7 +737,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_CENTER,
                     "Cancel",
                     egui::FontId::proportional(12.0),
-                    theme::TEXT_LINK,
+                    theme::TEXT_LINK(),
                 );
                 if br.clicked() && !login.reset_link_busy {
                     login.reset_mfa_token = None;
@@ -754,15 +754,15 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Reset your password",
                 egui::FontId::proportional(20.0),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             let intro = p.layout(
                 "Paste the Reset Password link from the email (https://discord.com/reset#token=...). One-time links work too, but are single-use — don't open them in Discord first.".to_string(),
                 egui::FontId::proportional(13.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
                 inner_w,
             );
-            p.galley(Pos2::new(x, card.top() + 54.0), intro, theme::TEXT_MUTED);
+            p.galley(Pos2::new(x, card.top() + 54.0), intro, theme::TEXT_MUTED());
 
             label(ui, Pos2::new(x, card.top() + 124.0), "Email link or token");
             let link_rect = Rect::from_min_size(
@@ -872,7 +872,7 @@ fn reset_link_modal(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 "Cancel",
                 egui::FontId::proportional(12.0),
-                theme::TEXT_LINK,
+                theme::TEXT_LINK(),
             );
             if cr.clicked() && !login.reset_link_busy {
                 close = true;

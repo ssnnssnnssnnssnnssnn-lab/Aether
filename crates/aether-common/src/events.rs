@@ -19,6 +19,13 @@ pub enum UiEvent {
         auth_session_id_hash: Option<String>,
     },
     GuildCreate(Guild),
+    /// User's personal server order from Discord's `guild_folders` settings
+    /// (flattened). Applied on top of READY guilds in the UI.
+    GuildOrderLoaded(Vec<u64>),
+    /// Discord `emoji_reaction_frecency` from `/users/@me/settings-proto/2`
+    /// (`(emoji key, frecency score, total uses)`), used for the message hover
+    /// bar's most-used quick reactions.
+    ReactionFrecencyLoaded(Vec<(String, f64, u32)>),
     MessagesLoaded {
         channel_id: u64,
         messages: Vec<Message>,

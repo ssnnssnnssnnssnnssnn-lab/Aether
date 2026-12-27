@@ -89,11 +89,116 @@ pub struct AetherApp {
 }
 
 impl AetherApp {
+    fn load_ui_preferences_into(store: &mut Store) {
+        let v = theme::load_ui_settings();
+        if let Some(pref) = v
+            .get("theme")
+            .and_then(|x| x.as_str())
+            .and_then(theme::ThemePreference::from_key)
+        {
+            store.theme_preference = pref;
+        }
+        if let Some(b) = v.get("dark_sidebar").and_then(|x| x.as_bool()) {
+            store.dark_sidebar = b;
+        }
+        if let Some(b) = v.get("sync_theme_across_devices").and_then(|x| x.as_bool()) {
+            store.sync_theme_across_devices = b;
+        }
+        if let Some(b) = v.get("sync_profile_theme").and_then(|x| x.as_bool()) {
+            store.sync_profile_theme = b;
+        }
+        if let Some(arr) = v.get("reaction_frecency").and_then(|x| x.as_array()) {
+            let mut entries: Vec<crate::store::ReactionFrecencyEntry> = arr
+                .iter()
+                .filter_map(|e| {
+                    let key = e.get("key")?.as_str()?.to_string();
+                    if key.is_empty() {
+                        return None;
+                    }
+                    Some(crate::store::ReactionFrecencyEntry {
+                        key,
+                        score: e.get("score").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        uses: e.get("uses").and_then(|x| x.as_u64()).unwrap_or(0) as u32,
+                    })
+                })
+                .collect();
+            entries.sort_by(|a, b| {
+                b.score
+                    .partial_cmp(&a.score)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
+            entries.truncate(100);
+            store.reaction_frecency = entries;
+        }
+    }
+
+    /// Persist the local UI preferences (Appearance theme + toggles + reaction
+    /// frecency) to `%LOCALAPPDATA%\Aether\ui-settings.json`.
+    pub fn save_ui_preferences(&self) {
+        let v = serde_json::json!({
+            "theme": self.store.theme_preference.as_key(),
+            "dark_sidebar": self.store.dark_sidebar,
+            "sync_theme_across_devices": self.store.sync_theme_across_devices,
+            "sync_profile_theme": self.store.sync_profile_theme,
+            "reaction_frecency": self
+                .store
+                .reaction_frecency
+                .iter()
+                .map(|e| serde_json::json!({
+                    "key": e.key,
+                    "score": e.score,
+                    "uses": e.uses,
+                }))
+                .collect::<Vec<_>>(),
+        });
+        theme::save_ui_settings(&v);
+    }
+
+    /// Re-resolve the active theme from the store preference + OS setting and
+    /// reinstall egui visuals. Views read `theme::palette()` every frame so a
+    /// repaint applies the new palette everywhere.
+    pub fn refresh_theme(&mut self, ctx: &egui::Context) {
+        let base = self
+            .store
+            .theme_preference
+            .base(theme::system_prefers_dark());
+        theme::set_theme_base(base);
+        theme::set_dark_sidebar(self.store.dark_sidebar && base == theme::ThemeBase::Light);
+        theme::install(ctx);
+        ctx.request_repaint();
+    }
+
+    pub fn apply_theme_preference(
+        &mut self,
+        ctx: &egui::Context,
+        pref: theme::ThemePreference,
+    ) {
+        self.store.theme_preference = pref;
+        self.save_ui_preferences();
+        self.refresh_theme(ctx);
+    }
+
     pub fn new(cc: &eframe::CreationContext<'_>, net: aether_net::Net, start_demo: bool) -> Self {
         let ctx = cc.egui_ctx.clone();
-        theme::install(&ctx);
 
         let mut store = Store::default();
+        Self::load_ui_preferences_into(&mut store);
+        let debug_ui = std::env::var("AETHER_DEBUG_UI").unwrap_or_default();
+        if let Some(t) = debug_ui
+            .split(',')
+            .find_map(|f| f.strip_prefix("theme="))
+        {
+            if let Some(pref) = theme::ThemePreference::from_key(t) {
+                store.theme_preference = pref;
+            }
+        }
+        let base = store
+            .theme_preference
+            .base(theme::system_prefers_dark());
+        theme::set_theme_base(base);
+        theme::set_dark_sidebar(store.dark_sidebar && base == theme::ThemeBase::Light);
+        theme::install(&ctx);
+
         let mut demo_ticker = None;
         if start_demo {
             demo::seed(&mut store);
@@ -1131,6 +1236,10 @@ impl AetherApp {
             None => (key.to_string(), false),
         };
         let add = !me_reacted;
+        if add {
+            self.store.track_reaction_usage(&resolved_key);
+            self.save_ui_preferences();
+        }
         if self.store.demo {
             if let Some(msg) = self
                 .store
@@ -1837,7 +1946,15 @@ impl AetherApp {
 
     pub fn logout(&mut self) {
         self.command(Command::Logout);
-        self.store = Store::default();
+        let mut store = Store::default();
+        Self::load_ui_preferences_into(&mut store);
+        // Reaction frecency is per Discord account; drop the previous
+        // account's local history (the next session re-fetches settings-proto/2).
+        store.reaction_frecency.clear();
+        self.store = store;
+        let ctx = self.ctx.clone();
+        self.refresh_theme(&ctx);
+        self.save_ui_preferences();
         self.store.push_toast(ToastKind::Info, "You have been logged out");
         self.demo_ticker = None;
         self.nav_back.clear();
@@ -2068,6 +2185,22 @@ impl AetherApp {
                         }
                     }
                 }
+            }
+            UiEvent::GuildOrderLoaded(order) => {
+                self.store.guild_order = order;
+            }
+            UiEvent::ReactionFrecencyLoaded(items) => {
+                self.store.merge_reaction_frecency(
+                    items
+                        .into_iter()
+                        .map(|(key, score, uses)| crate::store::ReactionFrecencyEntry {
+                            key,
+                            score,
+                            uses,
+                        })
+                        .collect(),
+                );
+                self.save_ui_preferences();
             }
             UiEvent::GuildCreate(guild) => {
                 for ch in &guild.channels {
@@ -3231,7 +3364,7 @@ impl AetherApp {
         egui::SidePanel::left("guild-rail")
             .resizable(false)
             .exact_width(views::guild_sidebar::W)
-            .frame(egui::Frame::default().fill(theme::GUILD_BG))
+            .frame(egui::Frame::default().fill(theme::GUILD_BG()))
             .show(ctx, |ui| {
                 views::guild_sidebar::show(self, ui);
             });
@@ -3239,13 +3372,13 @@ impl AetherApp {
         egui::SidePanel::left("channel-sidebar")
             .resizable(false)
             .exact_width(views::channel_sidebar::W)
-            .frame(egui::Frame::default().fill(theme::CHANNEL_BG))
+            .frame(egui::Frame::default().fill(theme::CHANNEL_BG()))
             .show(ctx, |ui| {
                 views::channel_sidebar::show(self, ui);
             });
 
         egui::CentralPanel::default()
-            .frame(egui::Frame::default().fill(theme::CHAT_BG))
+            .frame(egui::Frame::default().fill(theme::CHAT_BG()))
             .show(ctx, |ui| {
                 // Main column = full-width 48px header, then a body row made
                 // of the chat area and (optionally) the member list. This is
@@ -3292,7 +3425,7 @@ impl AetherApp {
                         egui::Pos2::new(body.right() - right_w, body.top()),
                         body.max,
                     );
-                    ui.painter().rect_filled(side_rect, 0.0, theme::CHANNEL_BG);
+                    ui.painter().rect_filled(side_rect, 0.0, theme::CHANNEL_BG());
                     ui.scope_builder(egui::UiBuilder::new().max_rect(side_rect), |ui| {
                         if show_members {
                             views::member_list::show(self, ui);

@@ -44,7 +44,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 if from_message { "Start a Thread" } else { "Create a Thread" },
                 egui::FontId::proportional(20.0),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
             );
             let close = Rect::from_center_size(
                 Pos2::new(card.right() - 26.0, card.top() + 28.0),
@@ -55,7 +55,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
             if cresp.hovered() {
                 theme::round_rect(ui.painter(), close, 4.0, theme::c(0x3a3c42));
             }
-            draw(ui.painter(), Icon::Close, close.shrink(6.0), theme::TEXT_MUTED, 1.8);
+            draw(ui.painter(), Icon::Close, close.shrink(6.0), theme::TEXT_MUTED(), 1.8);
             if cresp.clicked() && !app.new_thread_busy {
                 app.new_thread_open = false;
             }
@@ -68,7 +68,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Pos2::new(card.left() + 31.0, card.top() + 74.0),
                     Vec2::splat(14.0),
                 ),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
                 1.8,
             );
             ui.painter().text(
@@ -76,7 +76,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_CENTER,
                 format!("#{parent_name}"),
                 egui::FontId::proportional(14.0),
-                theme::TEXT_NORMAL,
+                theme::TEXT_NORMAL(),
             );
             ui.painter().text(
                 Pos2::new(card.left() + 24.0, card.top() + 96.0),
@@ -87,7 +87,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     "Threads keep side conversations organized under this channel."
                 },
                 egui::FontId::proportional(12.5),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
 
             ui.painter().text(
@@ -95,7 +95,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 Align2::LEFT_TOP,
                 "THREAD NAME",
                 egui::FontId::proportional(11.0),
-                theme::TEXT_MUTED,
+                theme::TEXT_MUTED(),
             );
             let input = Rect::from_min_size(
                 Pos2::new(card.left() + 24.0, card.top() + 148.0),
@@ -119,9 +119,9 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 input.shrink2(Vec2::new(12.0, 8.0)),
                 egui::TextEdit::singleline(&mut app.new_thread_name)
                     .id(Id::new("thread-name-input"))
-                    .hint_text(egui::RichText::new("New Thread").color(theme::TEXT_FAINT))
+                    .hint_text(egui::RichText::new("New Thread").color(theme::TEXT_FAINT()))
                     .font(egui::FontId::proportional(14.0))
-                    .text_color(theme::TEXT_BRIGHT)
+                    .text_color(theme::TEXT_BRIGHT())
                     .frame(false)
                     .char_limit(100)
                     .interactive(!app.new_thread_busy),
@@ -150,7 +150,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                     Align2::LEFT_TOP,
                     "Creating thread…",
                     egui::FontId::proportional(12.5),
-                    theme::TEXT_MUTED,
+                    theme::TEXT_MUTED(),
                 );
             }
 
@@ -178,7 +178,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                 cancel,
                 "Cancel",
                 theme::c(0x4e5058),
-                theme::TEXT_BRIGHT,
+                theme::TEXT_BRIGHT(),
                 4.0,
                 14.0,
             ) && !app.new_thread_busy

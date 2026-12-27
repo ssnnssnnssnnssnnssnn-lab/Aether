@@ -72,7 +72,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         fill: if home_active {
             theme::BLURPLE
         } else {
-            theme::c(0x313338)
+            theme::sidebar_surface()
         },
         pill: if home_active { 40.0 } else { 0.0 },
         mentions: 0,
@@ -80,7 +80,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
         on_click: Some(0),
     });
 
-    let guild_ids: Vec<u64> = app.store.guilds.keys().copied().collect();
+    let guild_ids: Vec<u64> = app.store.ordered_guild_ids();
     let mut any_unread_or_mention = false;
     for gid in guild_ids {
         let Some(guild) = app.store.guilds.get(&gid).cloned() else {
@@ -114,7 +114,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
             fill: if active {
                 theme::BLURPLE
             } else {
-                theme::c(0x313338)
+                theme::sidebar_surface()
             },
             pill: if active {
                 40.0
@@ -139,7 +139,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                 icon,
                 fg: theme::GREEN,
             },
-            fill: theme::c(0x313338),
+            fill: theme::sidebar_surface(),
             pill: 0.0,
             mentions: 0,
             tooltip: tip.into(),
@@ -216,10 +216,28 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
             if home_rect.intersects(clip) {
                 draw_rail_bg(app, &painter, &rows[0], home_rect);
             }
-            if any_unread_or_mention && readall_rect.intersects(clip) && app.rail_hover.get(&READ_ALL_KEY).copied().unwrap_or(false) {
-                theme::round_rect(&painter, readall_rect, 4.0, theme::c(0x2b2d31));
+            if any_unread_or_mention && readall_rect.intersects(clip) {
+                let hovered = app
+                    .rail_hover
+                    .get(&READ_ALL_KEY)
+                    .copied()
+                    .unwrap_or(false);
+                let bg = theme::animate_color(
+                    &app.ctx,
+                    egui::Id::new("rail-readall-fill"),
+                    if hovered {
+                        theme::sidebar_hover_bg()
+                    } else {
+                        Color32::TRANSPARENT
+                    },
+                    150.0,
+                    theme::Easing::EaseOut,
+                );
+                if bg.a() > 0 {
+                    theme::round_rect(&painter, readall_rect, 4.0, bg);
+                }
             }
-            theme::hdivider(&painter, divider_y, cx - 20.0, cx + 20.0, theme::DIVIDER);
+            theme::hdivider(&painter, divider_y, cx - 20.0, cx + 20.0, theme::DIVIDER());
             for (row, &top) in root_rows.iter().zip(tops.iter()) {
                 let rect = rail_rect(cx, top);
                 if rect.intersects(clip) {
@@ -241,14 +259,20 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                 let bg = if home_active {
                     theme::BLURPLE
                 } else if hovered {
-                    theme::c(0x6d6f78)
+                    theme::sidebar_text_muted()
                 } else {
-                    theme::c(0x313338)
+                    theme::sidebar_surface()
                 };
-                // Official `.homeIcon_1IyMuq { 28px x 20px }`.
+                // Official `.homeIcon_1IyMuq { 28px x 20px }`; the home button
+                // uses the regular circle button transition (no icon scale).
                 let logo = Rect::from_center_size(home_rect.center(), Vec2::new(28.0, 20.0));
                 let _ = bg;
-                draw(&painter, Icon::Discord, logo, Color32::WHITE, 1.5);
+                let logo_col = if home_active {
+                    Color32::WHITE
+                } else {
+                    theme::sidebar_icon_on_surface()
+                };
+                draw(&painter, Icon::Discord, logo, logo_col, 1.5);
             }
             if any_unread_or_mention && readall_rect.intersects(clip) {
                 painter.text(
@@ -256,7 +280,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                     egui::Align2::CENTER_CENTER,
                     "Read All",
                     egui::FontId::proportional(12.5),
-                    theme::TEXT_BRIGHT,
+                    theme::sidebar_text_bright(),
                 );
             }
             for (row, &top) in root_rows.iter().zip(tops.iter()) {
@@ -267,6 +291,18 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                 match &row.icon {
                     RowIcon::Glyph { .. } => {}
                     RowIcon::Guild { gid, initials } => {
+                        let hovered = app.rail_hover.get(&row.key).copied().unwrap_or(false);
+                        // Official `.childWrapper_JJ-hgR`: scale .15s ease-out,
+                        // hover/selected inner icon scales to 1.1.
+                        let scale = theme::hover_scale(
+                            &app.ctx,
+                            egui::Id::new("guild-icon-scale").with(row.key),
+                            hovered,
+                            1.1,
+                            150.0,
+                            theme::Easing::EaseOut,
+                        );
+                        let draw_rect = theme::scale_rect(rect, scale);
                         let texture = app
                             .store
                             .guilds
@@ -280,18 +316,23 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                             Some(tex) => {
                                 ui.painter().image(
                                     tex.id(),
-                                    rect,
+                                    draw_rect,
                                     Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
                                     Color32::WHITE,
                                 );
                             }
                             None => {
-                                ui.allocate_ui_at_rect(rect, |ui| {
+                                let initial_col = if row.fill == theme::BLURPLE {
+                                    Color32::WHITE
+                                } else {
+                                    theme::sidebar_icon_on_surface()
+                                };
+                                ui.allocate_ui_at_rect(draw_rect, |ui| {
                                     ui.centered_and_justified(|ui| {
                                         ui.label(
                                             egui::RichText::new(initials.clone())
-                                                .size(16.0)
-                                                .color(Color32::WHITE)
+                                                .size(16.0 * scale)
+                                                .color(initial_col)
                                                 .strong(),
                                         );
                                     });
@@ -310,7 +351,7 @@ pub fn show(app: &mut AetherApp, ui: &mut egui::Ui) {
                 }
                 if let RowIcon::Glyph { icon, fg } = &row.icon {
                     // Official `.circleIcon_g8YUxD { 20px x 20px }` inside the
-                    // 44px guildbar avatar button.
+                    // 44px guildbar avatar button; glyph buttons do not scale.
                     let glyph = Rect::from_center_size(rect.center(), Vec2::splat(20.0));
                     draw(ui.painter(), *icon, glyph, *fg, 2.0);
                 }
@@ -422,16 +463,24 @@ fn rail_rect(cx: f32, y: f32) -> Rect {
 }
 
 /// Rounded-square rail background (16px radius), brighter on hover, blurple
-/// when active.
+/// when active. Official `.wrapper_JJ-hgR` transitions
+/// `background-color .1s ease-out, color .1s ease-out`.
 fn draw_rail_bg(app: &AetherApp, painter: &egui::Painter, row: &Row, rect: Rect) {
     let hovered = app.rail_hover.get(&row.key).copied().unwrap_or(false);
-    let fill = if row.is_active(app) {
+    let target = if row.is_active(app) {
         theme::BLURPLE
     } else if hovered {
-        theme::c(0x6d6f78)
+        theme::sidebar_text_muted()
     } else {
         row.fill
     };
+    let fill = theme::animate_color(
+        &app.ctx,
+        egui::Id::new("guild-fill").with(row.key),
+        target,
+        100.0,
+        theme::Easing::EaseOut,
+    );
     painter.rect_filled(rect, RADIUS, fill);
 }
 
@@ -454,7 +503,7 @@ fn draw_pill(app: &AetherApp, painter: &egui::Painter, row: &Row, rect: Rect) {
                 Vec2::new(4.0, pill),
             ),
             2.0,
-            Color32::WHITE,
+            theme::sidebar_text_bright(),
         );
     }
 }
@@ -466,7 +515,7 @@ fn draw_badge(ui: &mut egui::Ui, row: &Row, rect: Rect) {
         return;
     }
     let center = Pos2::new(rect.right() - 2.0, rect.bottom() - 2.0);
-    ui.painter().circle_filled(center, 9.5, theme::GUILD_BG);
+    ui.painter().circle_filled(center, 9.5, theme::GUILD_BG());
     ui.painter().circle_filled(center, 8.5, theme::MENTION_BADGE);
     let badge = Rect::from_center_size(center, Vec2::splat(17.0));
     ui.allocate_ui_at_rect(badge, |ui| {

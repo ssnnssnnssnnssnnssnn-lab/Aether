@@ -56,7 +56,7 @@ pub fn show(app: &mut AetherApp, ctx: &egui::Context) {
                         Align2::LEFT_CENTER,
                         toast.text.clone(),
                         egui::FontId::proportional(13.0),
-                        theme::TEXT_BRIGHT,
+                        theme::TEXT_BRIGHT(),
                     );
                 }
             });

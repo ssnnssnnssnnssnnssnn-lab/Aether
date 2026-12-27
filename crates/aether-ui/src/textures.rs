@@ -660,7 +660,7 @@ pub fn image_fit(ui: &mut egui::Ui, textures: &TextureStore, url: &str, max_size
             egui::Align2::CENTER_CENTER,
             "loading image…",
             12.0,
-            theme::TEXT_MUTED,
+            theme::TEXT_MUTED(),
         );
     }
 }

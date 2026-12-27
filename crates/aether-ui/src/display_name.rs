@@ -266,8 +266,10 @@ const EFFECT_GUMMY: u32 = 8;
 
 /// Official `16371` uses `--background-base-low` for contrast adjustments
 /// (all theme-dark family tokens are very dark, so the reference colors pass
-/// unchanged). Aether's dark base-low corresponds to `theme::GUILD_BG`.
-const CONTRAST_BG: Color32 = crate::theme::GUILD_BG;
+/// unchanged). Aether's dark base-low corresponds to `theme::GUILD_BG()`.
+fn contrast_bg() -> Color32 {
+    crate::theme::palette().background_base_low
+}
 /// Official `16371`: TOON always checks contrast against `#333333` instead of
 /// the page background.
 const TOON_CONTRAST_BG: Color32 = Color32::from_rgb(0x33, 0x33, 0x33);
@@ -857,7 +859,7 @@ pub fn paint_name(
     let bg = if effect == EFFECT_TOON {
         TOON_CONTRAST_BG
     } else {
-        CONTRAST_BG
+        contrast_bg()
     };
     let ratio = min_contrast_ratio(effect);
     let colors: Vec<Color32> = if matches!(effect, EFFECT_SOLID | 1001..=1004) && !has_raw_colors {
@@ -1172,7 +1174,8 @@ mod tests {
     fn contrast_adjustment_matches_official_tinycolor_algorithm() {
         let purple = hex(0x9502fd);
         let gray = hex(0x666666);
-        let bg = crate::theme::GUILD_BG;
+        // Reference screenshot background (#1e1f22, the old dark base).
+        let bg = hex(0x1e1f22);
         // Reference PRISM colors already pass the 2.5 contrast ratio.
         assert_eq!(lz_adjust(purple, bg, min_contrast_ratio(EFFECT_PRISM), 1.0), purple);
         assert_eq!(lz_adjust(gray, bg, min_contrast_ratio(EFFECT_PRISM), 1.0), gray);
@@ -1230,7 +1233,7 @@ mod tests {
         let gray = hex(0x666666);
         let purple = hex(0x9502fd);
         let raw = [gray, purple, gray, purple, gray];
-        let bg = crate::theme::GUILD_BG;
+        let bg = hex(0x1e1f22);
         let colors: Vec<Color32> = raw
             .into_iter()
             .map(|c| lz_adjust(c, bg, min_contrast_ratio(EFFECT_PRISM), 1.0))
