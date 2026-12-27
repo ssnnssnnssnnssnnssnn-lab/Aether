@@ -164,9 +164,13 @@ fn friend_row(
     let width = ui.available_width();
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 54.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() {
-        theme::round_rect(ui.painter(), rect, 8.0, theme::rgba(0xffffff, 6));
-    }
+    let row_bg = if resp.hovered() {
+        let fill = theme::rgba(0xffffff, 6);
+        theme::round_rect(ui.painter(), rect, 8.0, fill);
+        theme::over(fill, theme::CHAT_BG())
+    } else {
+        theme::CHAT_BG()
+    };
     let av = Rect::from_min_size(
         Pos2::new(rect.left() + 10.0, rect.center().y - 16.0),
         Vec2::splat(32.0),
@@ -177,7 +181,7 @@ fn friend_row(
         &app.textures,
         user,
         Some(app.store.indicator_of(uid)),
-        theme::CHAT_BG(),
+        row_bg,
     );
     let tx = rect.left() + 54.0;
     let max_w = (rect.right() - 12.0 - tx).max(60.0);
@@ -300,7 +304,9 @@ fn relation_row(
 ) {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 56.0), Sense::hover());
-    theme::round_rect(ui.painter(), rect, 8.0, theme::rgba(0xffffff, 4));
+    let fill = theme::rgba(0xffffff, 4);
+    theme::round_rect(ui.painter(), rect, 8.0, fill);
+    let row_bg = theme::over(fill, theme::CHAT_BG());
     let av = Rect::from_min_size(
         Pos2::new(rect.left() + 10.0, rect.center().y - 16.0),
         Vec2::splat(32.0),
@@ -312,7 +318,7 @@ fn relation_row(
             &app.textures,
             user,
             Some(app.store.indicator_of(user.id)),
-            theme::CHAT_BG(),
+            row_bg,
         ),
         None => {
             let _ = theme::round_rect(ui.painter(), av, 16.0, theme::c(0x5865f2));

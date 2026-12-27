@@ -356,8 +356,9 @@ fn group_dm(app: &mut AetherApp, ui: &mut egui::Ui, channel: &aether_models::Cha
                 let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                 let hovered = resp.hovered();
                 let row_bg = if hovered {
-                    theme::round_rect(&painter, row, 4.0, theme::rgba(0xffffff, 9));
-                    theme::c(0x35373c)
+                    let fill = theme::rgba(0xffffff, 9);
+                    theme::round_rect(&painter, row, 4.0, fill);
+                    theme::over(fill, theme::CHANNEL_BG())
                 } else {
                     theme::CHANNEL_BG()
                 };

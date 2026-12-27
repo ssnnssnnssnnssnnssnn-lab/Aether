@@ -3221,6 +3221,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                         );
                         let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         let is_sel = idx == selected || resp.hovered();
+                        let sel_bg = theme::over(theme::c(0x393c41), bg);
                         if is_sel {
                             theme::round_rect(ui.painter(), row, 4.0, theme::c(0x393c41));
                         }
@@ -3237,7 +3238,7 @@ fn composer(app: &mut AetherApp, ui: &mut egui::Ui) {
                                         &app.textures,
                                         &u,
                                         Some(app.store.indicator_of(u.id)),
-                                        if is_sel { theme::c(0x393c41) } else { bg },
+                                        if is_sel { sel_bg } else { bg },
                                     );
                                 } else {
                                     ui.painter().circle_filled(icon_rect.center(), 10.0, theme::BLURPLE);
@@ -3790,9 +3791,14 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
     let h = 40.0 + galley.size().y + 10.0;
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, h), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    if resp.hovered() {
-        theme::round_rect(ui.painter(), rect, 6.0, theme::c(0x393c41));
-    }
+    let panel_bg = theme::c(0x2b2d31);
+    let row_bg = if resp.hovered() {
+        let fill = theme::c(0x393c41);
+        theme::round_rect(ui.painter(), rect, 6.0, fill);
+        theme::over(fill, panel_bg)
+    } else {
+        panel_bg
+    };
     let av = Rect::from_min_size(Pos2::new(rect.left() + 10.0, rect.top() + 10.0), Vec2::splat(32.0));
     avatar(
         ui.painter(),
@@ -3800,7 +3806,7 @@ fn inbox_row(app: &AetherApp, ui: &mut egui::Ui, e: &crate::store::MentionEntry)
         &app.textures,
         &m.author,
         Some(app.store.indicator_of(m.author.id)),
-        theme::c(0x2b2d31),
+        row_bg,
     );
     let tx = rect.left() + 50.0;
     let ch_name = app

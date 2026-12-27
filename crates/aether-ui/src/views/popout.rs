@@ -89,7 +89,11 @@ fn status_menu_draw(
         let hovered = resp.hovered();
         let row_bg = if hovered {
             theme::round_rect(ui.painter(), row, 8.0, hover_bg);
-            hover_bg
+            // The status glyph's mask cut-outs are painted in the row colour,
+            // so translucent hover fills must be composited over the menu
+            // surface first (otherwise the cut-out disappears on hover and the
+            // status circle looks solidly filled with its status colour).
+            theme::over(hover_bg, panel_bg)
         } else {
             panel_bg
         };
@@ -498,7 +502,7 @@ fn status_picker(app: &mut AetherApp, ctx: &egui::Context, at: Pos2) {
     let w = 300.0;
     let h = status_menu_height();
     let at = clamp_to_screen(ctx, at, w, h);
-    let bg = theme::c(0x232428);
+    let bg = theme::sidebar_secondary_bg();
     let hover_bg = theme::rgba(0x97979f, 31);
     egui::Area::new(Id::new("status-picker"))
         .order(egui::Order::Foreground)
@@ -1022,7 +1026,11 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                 theme::round_rect(&painter, row2, 8.0, hover_row);
             }
             let fg2 = if status_active { theme::palette().interactive_text_hover } else { menu_text };
-            let row_bg = if status_active { hover_row } else { bg };
+            let row_bg = if status_active {
+                theme::over(hover_row, card_bg)
+            } else {
+                card_bg
+            };
             let s_icon = crate::textures::StatusIcon::from_status(app.store.my_status);
             crate::textures::status_glyph(
                 &painter,
@@ -1060,7 +1068,7 @@ fn account_panel(app: &mut AetherApp, ctx: &egui::Context, anchor: Pos2, status_
                     ui,
                     sub_rect,
                     Id::new("account-status-item"),
-                    bg,
+                    theme::sidebar_secondary_bg(),
                     hover_row,
                 );
             }
